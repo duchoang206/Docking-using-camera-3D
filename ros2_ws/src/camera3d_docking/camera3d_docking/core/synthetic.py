@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from .geometry import T_from_xyz_yaw, transform_points
-from .shapes import PinholeCamera, camera_mount, place_boxes, render_cloud
+from .shapes import Box, PinholeCamera, camera_mount, place_boxes, render_cloud
 
 
 def default_camera() -> PinholeCamera:
@@ -42,3 +42,26 @@ def render_scene(objects, robot_pose=(0.0, 0.0, 0.0), cam_x: float = 0.0,
         "camera_pos_base": T_base_opt[:3, 3].copy(),
         "camera": camera,
     }
+
+
+def warehouse_clutter(kind: str, x: float, y: float, yaw: float, depth: float = 1.2,
+                      width: float = 0.8, height: float = 0.144, gap: float = 0.05) -> list:
+    """Vật gây nhiễu quanh vật cần dock đặt tại (x, y, yaw) — các tình huống kho hàng hay gặp.
+
+    clean   : không có gì.
+    wall    : tường cách mặt sau của vật ``gap``.
+    load    : thùng hàng chồng trên pallet, nhô ra trước mặt pallet 2 cm.
+    row     : hai chồng hàng hai bên cách ``gap`` (mặt trước thẳng hàng) + tường phía sau.
+    row_load: như row, thêm hàng xếp trên chính pallet đó.
+    depth/width/height là kích thước vật (mặc định pallet EUR 1.2 x 0.8 x 0.144 m).
+    """
+    wall = Box((depth + gap + 0.05, 0.0, 1.0), (0.10, 4.0, 2.0))
+    x0, x1 = -0.02, depth - 0.2
+    cargo = Box(((x0 + x1) / 2, 0.0, height + 0.45), (x1 - x0, width - 0.04, 0.90))
+    sides = [Box((depth / 2, sgn * (width / 2 + gap + 0.4), 0.6), (depth, 0.8, 1.2))
+             for sgn in (1.0, -1.0)]
+    table = {"clean": [], "wall": [wall], "load": [cargo], "row": [wall] + sides,
+             "row_load": [wall, cargo] + sides}
+    if kind not in table:
+        raise ValueError(f"Cảnh không hỗ trợ: {kind!r} (chọn: {', '.join(table)})")
+    return place_boxes(table[kind], x, y, yaw)

@@ -69,10 +69,10 @@ class Harness:
         self.cloud = scene["organized_optical"]
         self.T_base_opt = scene["T_base_optical"]
 
-    def send_tf(self):
+    def send_tf(self, robot_x=0.0):
         now = self.helper.get_clock().now().to_msg()
         self.tfb.sendTransform([_tf("base_link", "camera_optical", self.T_base_opt, now),
-                                _tf("odom", "base_link", np.eye(4), now)])
+                                _tf("odom", "base_link", g.T_from_xyz_yaw(robot_x, 0.0, 0.0, 0.0), now)])
 
     def spin(self, seconds, publish=True, until=None, period=0.1):
         end = time.monotonic() + seconds
@@ -141,5 +141,29 @@ def test_node_holds_pose_when_cloud_stops(tpl_path, scene):
         n1 = len(h.poses)
         h.spin(0.6, publish=False)
         assert len(h.poses) == n1
+    finally:
+        h.close()
+
+
+def test_node_keeps_pose_when_front_blocks_leave_the_view(tpl_path):
+    """Camera thấp gắn xa phía trước base_link, đã chui vào pallet nhưng base_link còn cách mặt vật
+    0.65 m (ngoài blind_zone_distance): không được nhận hàng khối thứ hai làm mặt trước."""
+    def view(robot_x):
+        return syn.render_scene([(s.euro_pallet_boxes(), 2.4, 0.0, 0.0)], robot_pose=(robot_x, 0.0, 0.0),
+                                cam_x=0.8, cam_height=0.12, cam_pitch=0.0, noise=s.DepthNoise(),
+                                rng=np.random.default_rng(0))
+
+    far, inside = view(0.0), view(1.75)
+    h = Harness(tpl_path, far)
+    try:
+        h.send_tf()
+        assert h.spin(15.0, until=lambda: len(h.poses) > 3)
+        h.cloud = inside["organized_optical"]
+        h.send_tf(robot_x=1.75)
+        n = len(h.poses)
+        h.spin(3.0)                                # lâu hơn hold_timeout: vẫn phải giữ và phát pose
+        assert len(h.poses) > n
+        assert abs(h.poses[-1].pose.position.x - 2.4) < 0.02
+        assert h.node.blind
     finally:
         h.close()

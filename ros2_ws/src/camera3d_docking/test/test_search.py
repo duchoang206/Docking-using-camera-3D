@@ -59,3 +59,15 @@ def test_search_hypotheses_are_distinct(searcher):
 
 def test_search_empty_scene_returns_empty(searcher):
     assert searcher.search(np.zeros((0, 3)), ROI_LO, ROI_HI) == []
+
+
+@pytest.mark.parametrize("scene", ["clean", "load", "row_load"])
+def test_search_peak_stays_inside_icp_basin(searcher, scene):
+    """Đỉnh tìm kiếm phải trong tầm hội tụ của ICP (~5 cm) kể cả khi hàng che mặt ván trên.
+
+    Trước đây mặt ván (80% số ô) lấn át khối/hốc càng: đỉnh lệch tới 8 cm, hoặc mất hẳn."""
+    x, y, yaw = 2.0, 0.0, np.radians(15.0)
+    P = _scene_pts([(s.euro_pallet_boxes(), x, y, yaw)], extra=syn.warehouse_clutter(scene, x, y, yaw))
+    best = searcher.search(P, ROI_LO, ROI_HI)[0]
+    assert np.hypot(best.x - x, best.y - y) < 0.045
+    assert abs(np.degrees(best.yaw - yaw)) < 4.0

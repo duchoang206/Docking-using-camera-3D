@@ -9,6 +9,9 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 
+# Python riêng của ứng dụng trên Windows (start.ps1 tạo)
+/.venv/
+
 # Log cài đặt (tools/logs) và log test E2E Gazebo (logs)
 /logs/
 /tools/logs/

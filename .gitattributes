@@ -1,0 +1,3 @@
+# Dự án chạy trên Ubuntu: luôn giữ LF, kể cả khi clone trên Windows (CRLF làm hỏng env.sh, *.sh).
+* text=auto eol=lf
+*.bat text eol=crlf

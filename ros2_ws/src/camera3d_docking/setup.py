@@ -14,6 +14,7 @@ setup(
     name=package_name,
     version="0.1.0",
     packages=find_packages(exclude=["test"]),
+    package_data={"camera3d_docking.app": ["static/*"]},
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
@@ -36,6 +37,11 @@ setup(
             "cloud_saver = camera3d_docking.nodes.cloud_saver_node:main",
             "make_template = camera3d_docking.tools.make_template:main",
             "benchmark = camera3d_docking.tools.benchmark:main",
+            "live = camera3d_docking.tools.live:main",
+            "calibrate_camera = camera3d_docking.tools.calibrate_camera:main",
+            "sim_docking = camera3d_docking.tools.sim_docking:main",
+            "app = camera3d_docking.app.__main__:main",
+            "camera_bridge = camera3d_docking.tools.camera_bridge:main",
         ],
     },
 )

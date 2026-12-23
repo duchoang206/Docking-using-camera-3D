@@ -1,0 +1,180 @@
+"""core/pipeline.py — khung depth -> tọa độ cho PID và navigation (không ROS)."""
+import math
+
+import numpy as np
+import pytest
+
+from camera3d_docking.cameras.virtual import SyntheticCamera
+from camera3d_docking.core import geometry as g
+from camera3d_docking.core import pipeline as pl
+from camera3d_docking.core import shapes as s
+from camera3d_docking.core import template as tp
+from camera3d_docking.core.calibration import Mount
+from camera3d_docking.core.estimator import EstimatorParams, Status
+
+MOUNT = Mount(0.25, 0.0, 0.30, 0.0, 10.0, 0.0)
+
+
+@pytest.fixture(scope="module")
+def tpl():
+    return tp.template_from_boxes(s.euro_pallet_boxes(), "euro_pallet")
+
+
+def test_coordinates_without_odometry(tpl):
+    """Chỉ có camera: tọa độ vật, sai số PID và điểm staging trong base_link."""
+    pipe = pl.DockingPipeline(tpl, MOUNT, goal=(-0.35, 0.0, 0.0), staging=1.2)
+    assert pipe.coordinates() is None                          # chưa thấy gì
+    cam = SyntheticCamera(1.8, 0.10, 8.0, scene="load", frames=2)
+    assert pipe.update(cam.read()).status == Status.OK
+    assert pipe.update(cam.read()).mode == "track"             # khung sau bám theo khung trước
+    fix = pipe.coordinates(now=0.3)
+    yaw, c, si = math.radians(8.0), math.cos(math.radians(8.0)), math.sin(math.radians(8.0))
+    assert fix.object == pytest.approx((1.8, 0.10, yaw), abs=0.01)
+    assert fix.goal == pytest.approx((1.8 - 0.35 * c, 0.10 - 0.35 * si, yaw), abs=0.01)
+    assert fix.staging == pytest.approx((1.8 - 1.2 * c, 0.10 - 1.2 * si, yaw), abs=0.012)
+    # robot ở gốc: chiếu lên đường vào
+    assert fix.error.remaining == pytest.approx(1.8 * c + 0.10 * si - 0.35, abs=0.01)
+    assert fix.error.lateral == pytest.approx(1.8 * si - 0.10 * c, abs=0.012)
+    assert fix.error.heading == pytest.approx(-yaw, abs=0.01)
+    assert fix.age == pytest.approx(0.2) and fix.goal_fixed is None
+
+
+def test_coordinates_with_odometry_survive_blind_zone(tpl):
+    """Có odometry: tọa độ trong odom giữ nguyên khi robot chạy và khi camera không còn thấy vật."""
+    pipe = pl.DockingPipeline(tpl, MOUNT)
+    cam = SyntheticCamera(2.0, 0.0, 0.0)                       # vật tại (2, 0, 0) trong odom
+    for x in (0.0, 0.2, 0.4):
+        cam.robot_pose = odom = (x, 0.05, math.radians(3.0))
+        assert pipe.update(cam.read(), odom).status == Status.OK
+    fix = pipe.coordinates((0.4, 0.05, math.radians(3.0)))
+    assert fix.object_fixed == pytest.approx((2.0, 0.0, 0.0), abs=0.01)
+    assert fix.staging_fixed == pytest.approx((0.4, 0.0, 0.0), abs=0.015)
+    blind = pipe.coordinates((1.5, 0.0, 0.0))                  # chạy tiếp, không có khung mới
+    assert blind.object == pytest.approx((0.5, 0.0, 0.0), abs=0.01)
+    assert blind.error.remaining == pytest.approx(0.15, abs=0.01)
+
+
+def test_rear_camera_backward_docking(tpl):
+    """Camera sau, lùi vào pallet: sai số vẫn dương khi chưa tới."""
+    mount = Mount(-0.40, 0.0, 0.30, 0.0, 10.0, 180.0)
+    pipe = pl.DockingPipeline(tpl, mount, goal=(-0.5, 0.0, 0.0), backward=True)
+    cam = SyntheticCamera(1.6, 0.0, 0.0)
+    T_front = cam.T_base_optical                               # ảnh chụp bởi camera trước của một robot ảo
+    T_ro_obj = g.inv_T(T_front) @ g.T_from_xyz_yaw(1.6, 0.0, 0.0, 0.0)
+    expect = g.pose2d(mount.T_base_optical() @ T_ro_obj)
+    assert pipe.update(cam.read()).status == Status.OK
+    fix = pipe.coordinates()
+    assert fix.object[0] == pytest.approx(expect[0], abs=0.01) and fix.object[0] < -1.0
+    assert abs(g.wrap_angle(fix.object[2] - math.pi)) < 0.01
+    assert fix.error.remaining == pytest.approx(-expect[0] - 0.5, abs=0.01)
+    assert abs(fix.error.heading) < 0.01
+
+
+def test_lost_object_gives_no_stale_coordinates_without_odometry(tpl):
+    pipe = pl.DockingPipeline(tpl, MOUNT)
+    cam = SyntheticCamera(1.8, 0.0, 0.0)
+    pipe.update(cam.read())
+    frame = SyntheticCamera(9.0, 0.0, 0.0).read()              # vật ngoài tầm
+    frame.stamp = 0.1
+    assert pipe.update(frame).status != Status.OK
+    assert pipe.coordinates().age == pytest.approx(0.1)        # hỏng một khung: dùng tạm pose vừa đo
+    frame.stamp = 0.5
+    pipe.update(frame)
+    assert pipe.coordinates() is None
+
+
+def _drive_in(tpl, odometry, mount, step, scene="clean"):
+    """Chạy thẳng vào pallet tới khi camera nằm trong pallet; trả [(vị trí robot, trạng thái, pose x)]."""
+    pipe = pl.DockingPipeline(tpl, Mount(mount[0], 0.0, mount[1], 0.0, mount[2]), goal=(0.3, 0.0, 0.0))
+    cam = SyntheticCamera(1.8, 0.0, 0.0, scene=scene, mount=mount,
+                          camera=s.PinholeCamera.from_hfov(212, 120, 87.0))
+    out = []
+    for x in np.arange(0.9, 2.3, step) - mount[0]:                # camera cách 0.9 m -> đã vào trong 0.5 m
+        cam.robot_pose = (float(x), 0.0, 0.0)
+        frame = cam.read()
+        odom = cam.robot_pose if odometry else None
+        det = pipe.update(frame, odom)
+        fix = pipe.coordinates(odom)
+        out.append((x, det.status, None if fix is None else fix.object[0]))
+    return pipe, cam, out
+
+
+@pytest.mark.parametrize("mount,scene", [((0.25, 0.30, 10.0), "clean"), ((0.25, 0.12, 0.0), "load"),
+                                         ((0.80, 0.12, 0.0), "clean")])
+def test_second_block_row_is_not_taken_for_the_front(tpl, mount, scene):
+    """Càng vào hốc, hàng khối đầu ra khỏi ảnh: phải giữ pose cũ, không nhảy sang hàng thứ hai (0.53 m)."""
+    pipe, _, out = _drive_in(tpl, True, mount, 0.05, scene)
+    assert out[0][1] == Status.OK
+    assert max(abs(x_obj - (1.8 - x)) for x, _, x_obj in out) < 0.01
+    assert Status.BLIND in [status for _, status, _ in out]
+    assert pipe.estimator.floor_info()["tilt_deg"] < 0.5           # không coi ván đáy pallet là sàn
+
+
+@pytest.mark.parametrize("step", [0.02, 0.05])
+def test_blind_without_odometry_gives_nothing_rather_than_wrong_pose(tpl, step):
+    """10 khung/s, robot đi 0.2 và 0.5 m/s. Mất dấu ở gần thì phải im cho tới khi lùi đủ xa."""
+    pipe, cam, out = _drive_in(tpl, False, (0.25, 0.12, 0.0), step)
+    for x, _, x_obj in out:
+        assert x_obj is None or abs(x_obj - (1.8 - x)) < 0.16     # tối đa bằng quãng đi trong 0.3 s
+    assert out[-1][2] is None
+    cam.robot_pose = (0.1, 0.0, 0.0)                               # lùi ra xa: nhận lại trong 0.5 s
+    assert Status.OK in [pipe.update(cam.read()).status for _ in range(5)]
+    assert pipe.coordinates().object[0] == pytest.approx(1.7, abs=0.01)
+
+
+def test_coordinates_expire_when_object_should_be_visible(tpl):
+    """Vật bị che ở xa: có odometry cũng chỉ giữ tọa độ trong ``hold`` giây."""
+    pipe = pl.DockingPipeline(tpl, MOUNT, hold=1.0)
+    cam, hidden = SyntheticCamera(1.8, 0.0, 0.0), SyntheticCamera(9.0, 0.0, 0.0)
+    pipe.update(cam.read(), (0.0, 0.0, 0.0))
+    frame = hidden.read()
+    frame.stamp = 0.5
+    pipe.update(frame, (0.0, 0.0, 0.0))
+    assert pipe.coordinates((0.0, 0.0, 0.0)).age == pytest.approx(0.5)
+    frame.stamp = 1.5
+    pipe.update(frame, (0.0, 0.0, 0.0))
+    assert pipe.coordinates((0.0, 0.0, 0.0)) is None
+
+
+def test_odom_buffer_interpolates_at_capture_time():
+    buf = pl.OdomBuffer(seconds=1.0)
+    assert buf.at(0.0) is None
+    buf.add(0.0, 0.0, 0.0, math.radians(179.0))
+    buf.add(0.2, 0.1, 0.02, math.radians(-179.0))                  # quay qua ±180°
+    x, y, yaw = buf.at(0.1)
+    assert (x, y) == pytest.approx((0.05, 0.01)) and abs(abs(math.degrees(yaw)) - 180.0) < 1e-6
+    assert buf.at(0.3)[0] == pytest.approx(0.1) and buf.at(1.0) is None     # odometry ngừng gửi
+    buf.add(1.5, 0.3, 0.0, 0.0)
+    assert len(buf.items) == 1                                     # quên dữ liệu cũ
+
+
+def cart(height, depth=1.0, width=0.7, leg=0.04, top=0.03):
+    posts = [s.Box((x, y, (height - top) / 2), (leg, leg, height - top))
+             for x in (leg / 2, depth - leg / 2) for y in ((width - leg) / 2, (leg - width) / 2)]
+    return posts + [s.Box((depth / 2, 0.0, height - top / 2), (depth, width, top))]
+
+
+def one_frame(template, boxes, distance, seed=0):
+    """Pose đo được từ MỘT khung hình của camera cao 30 cm, chúc 10°."""
+    pipe = pl.DockingPipeline(template, Mount(0.0, 0.0, 0.30, 0.0, 10.0), params=EstimatorParams.for_object(template))
+    camera = SyntheticCamera(distance, 0.03, 4.0, frames=1, boxes=boxes, mount=(0.0, 0.30, 10.0), seed=seed)
+    return pipe.update(camera.read())
+
+
+@pytest.mark.parametrize("distance", [0.8, 1.1, 1.5])
+def test_tall_object_is_measured_although_its_top_is_above_the_picture(distance):
+    """Đỉnh xe nằm ngoài ảnh thì không thấy là phải, không được tính là khớp kém."""
+    boxes = cart(1.6)
+    template = tp.template_from_boxes(boxes, "xe cao", meta={"open_top": False})
+    for seed in range(3):
+        det = one_frame(template, boxes, distance, seed)
+        assert det.status == Status.OK, (seed, det.message)
+        x, y, yaw = g.pose2d(det.T_base_obj)
+        assert (x, y) == pytest.approx((distance, 0.03), abs=0.012) and math.degrees(yaw) == pytest.approx(4.0, abs=0.8)
+
+
+def test_shorter_object_is_not_taken_for_the_tall_one():
+    """Còn thấy được chỗ đáng lẽ có vật mà ở đó trống: vẫn phải tính là thiếu."""
+    template = tp.template_from_boxes(cart(1.6), "xe cao", meta={"open_top": False})
+    for distance in (1.8, 2.3):
+        assert one_frame(template, cart(0.6), distance).status != Status.OK

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import time
 
 import numpy as np
@@ -30,7 +29,7 @@ from ..core.geometry import T_from_xyz_yaw, inv_T, pose2d, transform_points, yaw
 from ..core.kalman import StaticPoseKF
 from ..core.registration import IcpParams
 from ..core.search import SearchParams
-from ..core.template import Template
+from ..core.template import Template, resolve_template
 from .conversions import (T_to_pose, pointcloud2_to_xyz, start_tf_listener, stop_tf_listener,
                           transform_to_T, xyz_to_pointcloud2)
 
@@ -44,27 +43,14 @@ DEFAULTS = {
     "search.grid_res": 0.03, "search.yaw_range_deg": 45.0, "search.yaw_step_deg": 3.0,
     "search.n_bands": 3, "search.free_weight": 0.5,
     "icp.dof": "xyz_yaw", "icp.max_corr_dists": [0.15, 0.06, 0.03], "icp.min_observability": 0.008,
-    "quality.min_coverage": 0.35, "quality.min_inlier_ratio": 0.5, "quality.max_rmse": 0.015,
-    "quality.max_sigma_xy": 0.02, "quality.max_sigma_yaw_deg": 1.5, "quality.ambiguity_ratio": 0.9,
+    "quality.min_coverage": 0.35, "quality.min_inlier_ratio": 0.7, "quality.max_rmse": 0.015,
+    "quality.max_sigma_xy": 0.02, "quality.max_sigma_yaw_deg": 1.5, "quality.max_blocked": 0.8,
+    "quality.max_dz": 0.018, "quality.min_front": 0.25, "quality.max_extra_width": 0.05,
+    "quality.ambiguity_ratio": 0.9,
     "kalman.q_xy": 0.005, "kalman.q_yaw_deg": 0.2, "kalman.gate_chi2": 14.16,
     "kalman.r_min_xy": 0.005, "kalman.r_min_yaw_deg": 0.3,
     "debug.publish_aligned_template": True, "debug.publish_roi_cloud": False,
 }
-
-
-def resolve_template(path: str) -> str:
-    """Đường dẫn tuyệt đối/tương đối, hoặc tên file trong share/camera3d_docking/templates."""
-    if os.path.isfile(path):
-        return path
-    try:
-        from ament_index_python.packages import get_package_share_directory
-
-        cand = os.path.join(get_package_share_directory("camera3d_docking"), "templates", path)
-        if os.path.isfile(cand):
-            return cand
-    except Exception:  # noqa: BLE001 - gói chưa cài: chỉ dùng đường dẫn trực tiếp
-        pass
-    raise FileNotFoundError(f"Không tìm thấy template: {path}")
 
 
 class PoseEstimatorNode(Node):
@@ -90,6 +76,9 @@ class PoseEstimatorNode(Node):
                                   max_rmse=P["quality.max_rmse"],
                                   max_sigma_xy=P["quality.max_sigma_xy"],
                                   max_sigma_yaw_deg=P["quality.max_sigma_yaw_deg"],
+                                  max_blocked=P["quality.max_blocked"], max_dz=P["quality.max_dz"],
+                                  min_front=P["quality.min_front"],
+                                  max_extra_width=P["quality.max_extra_width"],
                                   ambiguity_ratio=P["quality.ambiguity_ratio"]))
         t0 = time.perf_counter()
         self.estimator = DockPoseEstimator(self.template, ep)
@@ -99,6 +88,7 @@ class PoseEstimatorNode(Node):
                               math.radians(P["kalman.r_min_yaw_deg"]) ** 2])
         self.enabled = bool(P["start_enabled"])
         self._last_proc = 0.0
+        self.blind = False               # mặt trước vật đã ra khỏi tầm nhìn camera
         self._last_accept = None
         self._last_tpl = 0.0
         self.z_obj = 0.0
@@ -128,6 +118,7 @@ class PoseEstimatorNode(Node):
         self.kf.reset()
         self.estimator.reset()
         self._last_accept = None
+        self.blind = False
         res.success, res.message = True, "Đã reset bộ lọc và cân bằng sàn"
         return res
 
@@ -185,7 +176,9 @@ class PoseEstimatorNode(Node):
             ex, ey, eyaw = self.P["expected_pose"]
             prior = T_from_xyz_yaw(ex, ey, 0.0, math.radians(eyaw))
         P = transform_points(T_bc, pointcloud2_to_xyz(msg, int(self.P["cloud_stride"])))
-        det = self.estimator.process(P, T_bc[:3, 3], prior)
+        # Camera gắn xa phía trước base_link có thể mù trước khi tới blind_zone_distance.
+        self.blind = self.kf.initialized and not self.estimator.front_in_view(P, T_bc[:3, 3], prior)
+        det = self.estimator.process(P, T_bc[:3, 3], prior, search=not self.blind)
         accepted = False
         if det.status == Status.OK:
             T_odom_obj = T_ob @ det.T_base_obj
@@ -243,7 +236,8 @@ class PoseEstimatorNode(Node):
         age = (now - self._last_accept).nanoseconds * 1e-9
         if age < 0.5 / self.P["publish_rate_hz"]:
             return
-        if age <= self.P["hold_timeout"] or self._distance_to_object() < self.P["blind_zone_distance"]:
+        if (age <= self.P["hold_timeout"] or self.blind
+                or self._distance_to_object() < self.P["blind_zone_distance"]):
             self._publish_pose(now.to_msg())
 
 

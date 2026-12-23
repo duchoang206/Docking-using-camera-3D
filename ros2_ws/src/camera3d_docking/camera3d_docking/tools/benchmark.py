@@ -3,6 +3,8 @@
 Chạy trên CHÍNH máy tính của robot để biết có đủ nhanh không:
     ros2 run camera3d_docking benchmark            # đầy đủ
     ros2 run camera3d_docking benchmark --quick    # nhanh
+    ros2 run camera3d_docking benchmark --scene row_load   # pallet chở hàng, kẹp giữa hai chồng hàng
+    ros2 run camera3d_docking benchmark --scene solid      # KHÔNG có vật, chỉ có thùng đặc cùng cỡ
 """
 from __future__ import annotations
 
@@ -27,6 +29,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Benchmark ước lượng pose docking")
     ap.add_argument("--quick", action="store_true", help="ít kịch bản hơn")
     ap.add_argument("--object", choices=["pallet", "rack", "vdock"], default="pallet")
+    ap.add_argument("--scene", default="clean",
+                    choices=["clean", "wall", "load", "row", "row_load", "solid"],
+                    help="vật xung quanh; solid = thay vật bằng thùng đặc cùng cỡ (phải bị từ chối)")
     ap.add_argument("--noise-quad", type=float, default=0.002, help="σ(z)=0.001+q·z² (m)")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args(argv if argv is not None else sys.argv[1:])
@@ -36,6 +41,12 @@ def main(argv=None) -> int:
     tpl = tp.template_from_boxes(boxes, args.object)
     est = est_mod.DockPoseEstimator(tpl, est_mod.EstimatorParams())
     print(f"Khởi tạo template ({len(tpl.points)} điểm) + estimator: {time.perf_counter() - t0:.2f} s")
+
+    dims = {"depth": float(tpl.points[:, 0].max()), "width": float(np.ptp(tpl.points[:, 1])),
+            "height": float(tpl.points[:, 2].max())}
+    solid = args.scene == "solid"
+    block = [s.Box((dims["depth"] / 2, 0.0, dims["height"] / 2),
+                   (dims["depth"], dims["width"], dims["height"]))]
 
     dists = [1.2, 2.0] if args.quick else [1.0, 1.5, 2.0, 2.5]
     yaws = [-20, 0, 20] if args.quick else [-30, -15, 0, 15, 30]
@@ -48,7 +59,10 @@ def main(argv=None) -> int:
     for d in dists:
         for yaw in yaws:
             for lat in lats:
-                sc = syn.render_scene([(boxes, d, lat, np.radians(yaw))], noise=noise, rng=rng)
+                extra = ([] if solid
+                         else syn.warehouse_clutter(args.scene, d, lat, np.radians(yaw), **dims))
+                sc = syn.render_scene([(block if solid else boxes, d, lat, np.radians(yaw))],
+                                      extra_boxes=extra, noise=noise, rng=rng)
                 est.reset()
                 det = est.process(sc["points_base"], sc["camera_pos_base"])
                 prior = g.T_from_xyz_yaw(d + 0.02, lat - 0.02, 0.0, np.radians(yaw + 1.0))
@@ -64,8 +78,9 @@ def main(argv=None) -> int:
                       f"| {det.timings['total']:7.1f} {det_t.timings['total']:7.1f}")
     ok = [r for r in rows if r[0] == "OK"]
     print("-" * 64)
-    print(f"Thành công: {len(ok)}/{len(rows)}")
-    if ok:
+    wrong = [r for r in ok if solid or r[1] > 2.0 or r[2] > 2.0]
+    print(f"Nhận (OK): {len(ok)}/{len(rows)}, trong đó nhận SAI (lệch > 2 cm hoặc > 2°): {len(wrong)}")
+    if ok and not solid:
         dp = np.array([r[1] for r in ok])
         dy = np.array([r[2] for r in ok])
         print(f"Sai số vị trí : trung vị {np.median(dp):.2f} cm, P95 {np.percentile(dp, 95):.2f} cm")

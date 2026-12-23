@@ -119,3 +119,21 @@ def test_facing_mask():
     assert m[front].all()
     side = np.isclose(np.abs(T.normals[:, 1]), 1.0)
     assert not m[side].any()
+
+
+def test_front_points_are_the_face_nearest_the_robot():
+    F = tp.template_from_boxes(s.euro_pallet_boxes(), "euro_pallet").front_points(z_min=0.03)
+    assert 50 < len(F) < 800
+    assert F[:, 0].max() < 0.04 and F[:, 2].min() > 0.03
+    assert np.ptp(F[:, 1]) > 0.75                          # đủ cả hai bên trái, phải
+
+
+def test_free_samples_cover_both_fork_pockets_only():
+    """Mẫu 'phải trống' nằm trong đúng 2 hốc càng của pallet; vật phẳng thì không có hốc nào."""
+    S, hole = tp.template_from_boxes(s.euro_pallet_boxes(), "euro_pallet").free_samples(z_min=0.03)
+    assert len(np.unique(hole)) == 2
+    y, z = S[:, 0, 1], S[:, 0, 2]
+    assert ((np.abs(y) > 0.0725) & (np.abs(y) < 0.30)).all() and (y > 0).any() and (y < 0).any()
+    assert ((z > 0.03) & (z < 0.10)).all()
+    plate = tp.template_from_boxes([s.Box((0.01, 0.0, 0.3), (0.02, 1.0, 0.6))], "plate")
+    assert len(plate.free_samples(z_min=0.03)[0]) == 0

@@ -89,12 +89,22 @@ class IcpParams:
     coverage_radius: float = 0.03                # bán kính tính coverage
     coverage_min_z: float = -1e9                 # bỏ điểm template thấp hơn (đã bị cắt sàn)
     coverage_min_view_cos: float = 0.26          # bỏ mặt nhìn quá xiên (> ~75°) khỏi coverage
-    crop_margin: float = 0.2                     # cắt cảnh quanh hộp bao template
+    crop_margin: float = 0.2                     # cắt cảnh quanh hộp bao template (theo x)
+    side_margin: float = 0.05                    # như trên, theo y: hẹp để vật kề không kéo lệch ngang
     metric_margin: float = 0.05                  # vùng cảnh dùng tính chỉ số chất lượng
+    top_margin: float = 0.015                    # bỏ điểm cao hơn đỉnh template quá mức này: hàng
+                                                 # chồng trên pallet, tường phía sau (vật đứng trên
+                                                 # sàn đã cân bằng nên độ cao đỉnh biết trước)
+    z_prior: float = 0.05                        # kéo z về sàn, trọng số so với tổng các điểm: khi hàng
+                                                 # che mặt trên thì không còn điểm nào giữ độ cao
+    free_radius: float = 0.020                   # điểm cảnh gần mẫu "phải trống" hơn mức này = bị chắn
     cov_inflation: float = 25.0                  # phóng đại hiệp phương sai ICP (thận trọng)
     obs_shift: float = 0.03                      # dịch thử ngang khi đo khả năng quan sát (m)
     obs_yaw: float = math.radians(1.5)           # xoay thử khi đo khả năng quan sát
     min_observability: float = 0.008             # dưới ngưỡng -> suy biến
+    min_side_points: int = 12                    # thấy hông vật ít hơn mức này thì lệch ngang của vật mặt
+                                                 # phẳng lấy từ hai mép trái/phải của mặt trước
+    edge_sigma: float = 0.006                    # sai số lệch ngang đo từ hai mép (m; một mép: lớn hơn 1.4 lần)
 
 
 @dataclass
@@ -104,17 +114,32 @@ class IcpResult:
     iterations: int = 0
     rmse: float = float("inf")
     inlier_ratio: float = 0.0
-    coverage: float = 0.0
+    coverage: float = 0.0                        # tỷ lệ phần đáng lẽ thấy được của mẫu có điểm cảnh ở đó
+    coverage_all: float = 0.0                    # như trên, tính cả phần nằm ngoài khung hình
     n_corr: int = 0
     cov_xyyaw: np.ndarray = field(default_factory=lambda: np.eye(3))
     sigma_xy: float = float("inf")
     sigma_yaw: float = float("inf")
     observability: float = 0.0
     degenerate: bool = True
+    blocked: float = 0.0                         # tỷ lệ vùng phải trống (hốc càng) có điểm cảnh
+    front: float = 0.0                           # tỷ lệ mặt trước vật có điểm cảnh ở đó
+    extra_width: float = 0.0                     # mặt trước vật thật dài hơn mẫu bao nhiêu (m)
+    extra_height: float = 0.0                    # ... cao hơn mẫu bao nhiêu (m)
+    edges: int = 0                               # số mép mặt trước đã dùng để lấy lệch ngang (0-2)
+    width_error: float = 0.0                     # bề rộng đo từ hai mép trừ bề rộng mẫu (m); 0: không đo được
+    matched: np.ndarray | None = None            # (N,) bool: điểm cảnh nào nằm đúng trên bề mặt mẫu
 
     @property
     def score(self) -> float:
         return float(self.coverage * self.inlier_ratio)
+
+
+def _scene_box(template, margin: float, p: IcpParams):
+    """Hộp (lo, hi) trong frame vật để cắt cảnh; phía trên chỉ chừa ``top_margin``."""
+    lo, hi = template.bounds
+    side = min(margin, p.side_margin)
+    return lo - (margin, side, margin), hi + (margin, side, p.top_margin)
 
 
 def _robust_weights(u: np.ndarray, kernel: str) -> np.ndarray:
@@ -153,6 +178,17 @@ def _correspond(Q, template, tree, nn, exact, dmax):
     return q[ok], idx[ok]
 
 
+def _drop_hidden(q, idx, template, cam_obj):
+    """Bỏ tương ứng tới mặt template QUAY LƯNG về camera: camera không thể đo được mặt đó, nên
+    điểm cảnh ở gần thực ra thuộc vật bên cạnh (vd. hông thùng hàng cách pallet 5 cm).
+
+    Chỉ dùng ở các tầng thô. Tầng cuối (vài cm) giữ lại, vì mép mặt trước khớp vào mặt hông là
+    thông tin ngang DUY NHẤT của vật phẳng nhìn thẳng."""
+    m = template.points[idx]
+    seen = np.einsum("ij,ij->i", template.normals[idx], cam_obj - m) > 0.0
+    return q[seen], idx[seen]
+
+
 def _normal_equations(q, n, e, r_n, w, wt, eps):
     """H, g cho tham số [t, ω]: chi phí Σ w r_n² + ε Σ w_t ‖e‖²."""
     J = np.hstack([n, np.cross(q, n)])
@@ -189,20 +225,87 @@ def _profile_cost(q, template, tree, nn, c):
     return float(d2.mean())
 
 
+def _gap(y) -> float:
+    """Khe rộng hơn mức này giữa hai điểm liền nhau (``y`` đã xếp) là hết vật, không phải điểm thưa."""
+    return min(0.04, max(0.02, 3.0 * float(np.percentile(np.diff(y), 80))))
+
+
+def _front_edges(Q, template, z_min: float, at_border):
+    """Đặt mặt trước mẫu vào giữa hai mép thật: (cần dịch ngang bao nhiêu, số mép dùng, sai số bề rộng) m.
+
+    ``Q``: điểm cảnh DÀY (chưa voxel) trong frame vật. ``at_border(x, y)``: điểm nằm sát biên ảnh — ở đó vật
+    bị ảnh cắt, mép thấy được không phải mép vật, nên chỉ dùng mép kia. Sai số bề rộng 0: không đo được.
+    """
+    x0, rows = template.front_rows(z_min)
+    S = Q[np.abs(Q[:, 0] - x0) < 0.025]
+    row = np.floor(S[:, 2] / 0.02).astype(int)
+    left, right = [], []
+    for z, y_min, y_max in rows:
+        y = np.sort(S[row == round(z / 0.02), 1])
+        if len(y) < 4:
+            continue
+        cut = np.flatnonzero(np.diff(y) > _gap(y))               # đoạn liền mạch chứa giữa mặt
+        mid = np.searchsorted(y, 0.5 * (y_min + y_max))
+        a, b = cut[cut < mid - 1], cut[cut >= mid]
+        first, last = y[a[-1] + 1 if len(a) else 0], y[b[0] if len(b) else -1]
+        left.append(math.nan if at_border(x0, first) else first - y_min)
+        right.append(math.nan if at_border(x0, last) else last - y_max)
+    need = max(2, len(rows) // 4)
+    e = [float(np.median(v)) if len(v) >= need else math.nan
+         for v in (np.array(k)[np.isfinite(k)] for k in (left, right))]
+    ok = [v for v in e if math.isfinite(v)]
+    return sum(ok) / max(len(ok), 1), len(ok), e[1] - e[0] if len(ok) == 2 else 0.0
+
+
+def _align_by_edges(dense, S, T_ob, template, tree, p, cam, fov):
+    """Vật mặt phẳng nhìn thẳng: point-to-plane không giữ được chiều ngang, nên đặt vật vào giữa hai mép
+    đo được. Lấy trung bình HAI mép nên viền bị béo đều hai bên (camera stereo) không gây lệch.
+
+    Trả (T_ob mới, số mép dùng, sai số bề rộng). Thấy rõ hông vật thì ICP đã chính xác hơn: giữ nguyên pose.
+    """
+    cam_obj = transform_points(T_ob, cam.reshape(1, 3))[0]
+    x0 = template.front_rows(p.coverage_min_z)[0]
+    lo, hi = _scene_box(template, p.metric_margin, p)
+    Q = transform_points(T_ob, S)
+    d, idx = tree.query(Q[crop_box_mask(Q, lo, hi)], distance_upper_bound=p.inlier_dist)
+    m = idx[np.isfinite(d)]
+    side = ((np.abs(template.normals[m, 1]) > 0.7) & (template.points[m, 0] > x0 + 0.03)
+            & (((cam_obj - template.points[m]) * template.normals[m]).sum(axis=1) > 0.0))
+    # ICP có thể để mẫu lệch tới nửa bề rộng, nên phải lấy rộng hơn mẫu nhiều mới thấy đủ hai mép.
+    reach = 1.5 * np.abs([lo, hi]).max() + 0.3
+    near = np.abs(dense - inv_T(T_ob)[:3, 3])[:, :2].max(axis=1) < reach
+    Q = transform_points(T_ob, dense[near].astype(np.float64))
+    turn = math.atan2(T_ob[1, 0], T_ob[0, 0])                    # góc của trục base trong frame vật
+
+    def at_border(x, y):
+        a = math.atan2(y - cam_obj[1], x - cam_obj[0]) - turn
+        return fov is not None and not fov[0] + math.radians(0.8) < a < fov[1] - math.radians(0.8)
+
+    shift, edges, width_error = _front_edges(Q, template, p.coverage_min_z, at_border)
+    if int(side.sum()) >= p.min_side_points:
+        return T_ob, 0, width_error
+    return make_T(np.eye(3), (0.0, -shift, 0.0)) @ T_ob, edges, width_error
+
+
 def icp_point_to_plane(scene_base, template, T_init, params: IcpParams | None = None, nn=None,
-                       camera_pos_base=None) -> IcpResult:
+                       camera_pos_base=None, dense=None, fov=None, misses=None) -> IcpResult:
     """Khớp ``template`` vào ``scene_base`` (điểm trong base_link) từ pose ban đầu ``T_init``.
 
     ``T_init``/kết quả là T_base_obj (pose của vật trong base_link). ``nn`` là
     NearestTemplateGrid (tùy chọn, tăng tốc); ``camera_pos_base`` để tính coverage đúng phía.
+    ``dense`` (điểm chưa voxel) và ``fov`` (góc trái/phải ngoài cùng camera thấy) để định vị vật mặt phẳng
+    bằng hai mép; bỏ trống thì vật mặt phẳng thường bị báo suy biến. ``misses``: hàm nhận điểm trong base_link,
+    trả True ở điểm ngoài khung hình (``View.misses``) để không đòi thấy phần đó.
     """
     p = params or IcpParams()
     S = np.asarray(scene_base, dtype=np.float64).reshape(-1, 3)
     T_ob = inv_T(np.asarray(T_init, dtype=np.float64))
-    lo, hi = template.bounds
-    lo_c, hi_c = lo - p.crop_margin, hi + p.crop_margin
+    lo_c, hi_c = _scene_box(template, p.crop_margin, p)
+    z_ref = T_ob[2, 3]
     cols = list(_DOF[p.dof])
     tree = template.kdtree()
+    cam = (None if camera_pos_base is None
+           else np.asarray(camera_pos_base, dtype=np.float64).reshape(1, 3))
     iters = 0
     converged = False
     n_stages = len(p.max_corr_dists)
@@ -215,6 +318,8 @@ def icp_point_to_plane(scene_base, template, T_init, params: IcpParams | None = 
             if len(Q) < p.min_corr:
                 break
             q, idx = _correspond(Q, template, tree, nn, exact, dmax)
+            if cam is not None and stage < n_stages - 1 and len(q):
+                q, idx = _drop_hidden(q, idx, template, transform_points(T_ob, cam)[0])
             if len(q) < p.min_corr:
                 break
             iters += 1
@@ -224,6 +329,9 @@ def icp_point_to_plane(scene_base, template, T_init, params: IcpParams | None = 
             w = _robust_weights(r_n / _kernel_scale(r_n, p, dmax), p.kernel)
             wt = w * _robust_weights(np.linalg.norm(e, axis=1) / dmax, "tukey")
             H, g = _normal_equations(q, n, e, r_n, w, wt, p.tangent_weight)
+            lam = p.z_prior * float(w.sum())
+            H[2, 2] += lam
+            g[2] += lam * (T_ob[2, 3] - z_ref)
             Hr = H[np.ix_(cols, cols)]
             Hr = Hr + p.lm_lambda * np.diag(np.diag(Hr)) + 1e-12 * np.eye(len(cols))
             try:
@@ -243,16 +351,56 @@ def icp_point_to_plane(scene_base, template, T_init, params: IcpParams | None = 
                 stage_conv = True
                 break
         converged = stage_conv
-    return _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, converged)
+    if dense is None or cam is None or not template.is_flat(p.coverage_min_z):
+        return _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, converged, misses=misses)
+    T_ob, edges, width_error = _align_by_edges(dense, S, T_ob, template, tree, p, cam, fov)
+    res = _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, converged, edges, misses)
+    res.width_error, res.extra_width = width_error, 0.0           # đã gồm cả trường hợp dài hơn mẫu
+    return res
 
 
-def _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, converged):
+def _extra_width(Q, front, link: float = 0.04) -> float:
+    """Mặt trước vật thật còn kéo dài LIỀN MẠCH ra ngoài mép mẫu bao xa (m), lấy bên dài hơn.
+
+    Pallet rộng 1.0 m vẫn khớp đẹp với mẫu 0.8 m, nhưng mẫu có thể nằm lệch hẳn sang một bên (đo: tới
+    37 cm). Chỉ xét nửa trên của mặt trước để không tính rác trên sàn. Dài hơn 3/4 bề rộng mẫu thì đó
+    là vật khác đứng kề (dãy pallet, kệ nhiều khoang) chứ không phải chính vật này. Vật mặt phẳng thì
+    không phân biệt được hai vật áp sát với một vật rộng gấp đôi, nên dùng ``_front_edges`` thay cho hàm này.
+    """
+    lo, hi = front.min(axis=0), front.max(axis=0)
+    near = ((np.abs(Q[:, 0] - 0.5 * (lo[0] + hi[0])) < 0.03) & (Q[:, 2] > 0.5 * (lo[2] + hi[2]))
+            & (Q[:, 2] < hi[2] - 0.01))
+    y, extra = Q[near, 1], 0.0
+    for side, edge in ((y, hi[1]), (-y, -lo[1])):
+        side = np.sort(side[side > edge - link])
+        if len(side):
+            cut = np.flatnonzero(np.diff(side) > link)
+            reach = float(side[cut[0]] if len(cut) else side[-1]) - edge
+            if reach < 0.75 * (hi[1] - lo[1]):
+                extra = max(extra, reach)
+    return extra
+
+
+def _extra_height(Q, front, link: float = 0.04) -> float:
+    """Mặt trước vật thật còn kéo LIỀN MẠCH lên trên đỉnh mẫu bao xa (m)."""
+    lo, hi = front.min(axis=0), front.max(axis=0)
+    mid, half = 0.5 * (lo[1] + hi[1]), 0.35 * (hi[1] - lo[1])
+    z = np.sort(Q[(np.abs(Q[:, 0] - 0.5 * (lo[0] + hi[0])) < 0.03) & (np.abs(Q[:, 1] - mid) < half)
+                  & (Q[:, 2] > hi[2] - link), 2])
+    if not len(z):
+        return 0.0
+    cut = np.flatnonzero(np.diff(z) > link)
+    return max(0.0, float(z[cut[0]] if len(cut) else z[-1]) - hi[2])
+
+
+def _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, converged, edges=0, misses=None):
     """Chỉ số chất lượng, hiệp phương sai và khả năng quan sát tại nghiệm."""
     T_bo = inv_T(T_ob)
-    res = IcpResult(T_base_obj=T_bo, converged=converged, iterations=iters)
-    lo, hi = template.bounds
+    res = IcpResult(T_base_obj=T_bo, converged=converged, iterations=iters, edges=edges)
     Q = transform_points(T_ob, S)
-    q = Q[crop_box_mask(Q, lo - p.metric_margin, hi + p.metric_margin)]
+    near = crop_box_mask(Q, *_scene_box(template, p.metric_margin, p))
+    q = Q[near]
+    res.matched = np.zeros(len(Q), dtype=bool)
     if len(q) < p.min_corr:
         res.converged = False
         return res
@@ -262,17 +410,38 @@ def _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, conv
     r_n = np.einsum("ij,ij->i", n, e)
     inl = (d < 1.5 * p.inlier_dist) & (np.abs(r_n) < p.inlier_dist)
     res.inlier_ratio = float(inl.mean())
+    res.matched[np.flatnonzero(near)[inl]] = True
     res.rmse = float(np.sqrt(np.mean(r_n[inl] ** 2))) if inl.any() else float("inf")
+    from scipy.spatial import cKDTree
+
+    scene_tree = cKDTree(q)
+    # --- vùng phải trống: tỷ lệ cột (y, z) có điểm cảnh, lấy hốc BỊ CHẮN NHIỀU NHẤT (càng xe
+    #     nâng cần mọi hốc đều trống) -> loại thùng đặc và hốc có vật chắn
+    free, hole = template.free_samples(p.coverage_min_z)
+    if len(free):
+        dd, _ = scene_tree.query(free.reshape(-1, 3), distance_upper_bound=p.free_radius)
+        hit = np.isfinite(dd).reshape(free.shape[:2]).any(axis=1)
+        res.blocked = max(float(hit[hole == h].mean()) for h in np.unique(hole))
+    # --- mặt trước phải có thật: khớp phần PHÍA SAU của mẫu (hàng khối thứ hai của pallet, vách
+    #     cuối của dock chữ V) vào một thùng đặc thì mọi chỉ số khác vẫn đẹp
+    front = template.front_points(p.coverage_min_z)
+    if len(front):
+        dd, _ = scene_tree.query(front, distance_upper_bound=p.coverage_radius)
+        res.front = float(np.isfinite(dd).mean())
+        res.extra_width = _extra_width(Q, front)
+        res.extra_height = _extra_height(Q, front)
     # --- coverage: tỷ lệ điểm template (quay về camera) có điểm cảnh gần
     cand = template.points[:, 2] >= p.coverage_min_z
     if camera_pos_base is not None:
         cam_obj = transform_points(T_ob, np.asarray(camera_pos_base, dtype=float).reshape(1, 3))[0]
         cand &= template.facing_mask(cam_obj, p.coverage_min_view_cos)
     if cand.any():
-        from scipy.spatial import cKDTree
-
-        dd, _ = cKDTree(q).query(template.points[cand], distance_upper_bound=p.coverage_radius)
-        res.coverage = float(np.isfinite(dd).mean())
+        dd, _ = scene_tree.query(template.points[cand], distance_upper_bound=p.coverage_radius)
+        hit = np.isfinite(dd)
+        res.coverage = res.coverage_all = float(hit.mean())
+        if misses is not None:
+            inside = ~misses(transform_points(T_bo, template.points[cand]))
+            res.coverage = float(hit[inside].mean()) if inside.any() else 0.0
     # --- hiệp phương sai từ Hessian tại nghiệm (tương ứng chính xác, tầng cuối)
     dmax = p.max_corr_dists[-1]
     sel = d <= dmax
@@ -285,6 +454,8 @@ def _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, conv
         Hr = H[np.ix_(cols, cols)] + 1e-12 * np.eye(len(cols))
         dof_eff = max(float(w.sum()) - len(cols), 1.0)
         sigma2 = max(float((w * rs * rs).sum()) / dof_eff, (0.002) ** 2)
+        if edges:                                 # lệch ngang (y vật) còn được đo riêng từ hai mép
+            Hr[1, 1] += sigma2 * p.cov_inflation / p.edge_sigma ** 2 * edges / 2
         C = np.zeros((6, 6))
         try:
             C[np.ix_(cols, cols)] = np.linalg.inv(Hr) * sigma2 * p.cov_inflation
@@ -307,6 +478,7 @@ def _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, conv
               _profile_cost(q + shift, template, tree, nn, c))
     f_r = min(_profile_cost(q @ rot_z(p.obs_yaw).T, template, tree, nn, c),
               _profile_cost(q @ rot_z(-p.obs_yaw).T, template, tree, nn, c))
-    res.observability = float(min(f_y - f0, f_r - f0) / (c * c))
+    # Lệch ngang đã lấy từ hai mép thì chỉ còn phải hỏi góc xoay có quan sát được không.
+    res.observability = float((f_r if edges else min(f_y, f_r)) - f0) / (c * c)
     res.degenerate = bool(res.observability < p.min_observability)
     return res

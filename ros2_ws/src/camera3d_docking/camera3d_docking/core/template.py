@@ -22,6 +22,21 @@ from .cloud import estimate_normals, voxel_downsample
 from .shapes import raycast_boxes
 
 
+def resolve_template(path: str) -> str:
+    """Đường dẫn tới file .npz, hoặc tên một template có sẵn trong thư mục ``templates`` của gói."""
+    roots = [Path(), Path(__file__).resolve().parents[2] / "templates"]     # chạy thẳng từ mã nguồn
+    try:
+        from ament_index_python.packages import get_package_share_directory
+
+        roots.append(Path(get_package_share_directory("camera3d_docking")) / "templates")
+    except Exception:  # noqa: BLE001 - không có ROS hoặc gói chưa cài
+        pass
+    for root in roots:
+        if (root / path).is_file():
+            return str(root / path)
+    raise FileNotFoundError(f"Không tìm thấy template: {path}")
+
+
 @dataclass
 class Template:
     points: np.ndarray
@@ -57,6 +72,67 @@ class Template:
         v = np.asarray(cam_pos_obj, dtype=float) - self.points
         dist = np.linalg.norm(v, axis=1)
         return (v * self.normals).sum(axis=1) > min_cos * dist
+
+    def front_points(self, z_min: float = -1e9, thickness: float = 0.03, max_points: int = 400):
+        """Điểm của mặt trước vật (phần gần robot nhất) cao hơn ``z_min``. Cache theo ``z_min``."""
+        cache = self.__dict__.setdefault("_front_cache", {})
+        key = round(float(z_min), 4)
+        if key not in cache:
+            x = self.points[:, 0]
+            F = self.points[(x < np.percentile(x, 1) + thickness) & (self.points[:, 2] > z_min)]
+            cache[key] = F[:: max(1, len(F) // max_points)]
+        return cache[key]
+
+    def front_rows(self, z_min: float = -1e9, height: float = 0.02, thickness: float = 0.03):
+        """Mép của mặt trước theo từng hàng cao ``height``: (x mặt trước, mảng (K, 3) gồm z, y_min, y_max)."""
+        cache = self.__dict__.setdefault("_row_cache", {})
+        key = round(float(z_min), 4)
+        if key not in cache:
+            x0 = float(np.percentile(self.points[:, 0], 1))
+            F = self.points[(self.points[:, 0] < x0 + thickness) & (self.points[:, 2] > z_min)]
+            rows = []
+            for k in np.unique(np.floor(F[:, 2] / height).astype(int)):
+                y = F[np.floor(F[:, 2] / height).astype(int) == k, 1]
+                if len(y) >= 4:
+                    rows.append((k * height, y.min(), y.max()))
+            cache[key] = (x0, np.array(rows).reshape(-1, 3))
+        return cache[key]
+
+    def is_flat(self, z_min: float = -1e9) -> bool:
+        """Mặt trước không có hốc (thùng, tủ): nhìn thẳng vào thì chỉ hai mép cho biết lệch ngang."""
+        return not len(self.free_samples(z_min)[0])
+
+    def free_samples(self, z_min: float = -1e9, clearance: float = 0.04,
+                     depths=(0.0, 0.02, 0.04, 0.06, 0.08), spacing: float = 0.02, max_columns: int = 400):
+        """Điểm mẫu ở chỗ PHẢI TRỐNG ngay sau mặt trước vật (hốc càng pallet, lòng chữ V).
+
+        Trả (S, hole): S (K, D, 3) gồm K cột (y, z), mỗi cột lấy D độ sâu x; hole (K,) là số thứ
+        tự hốc của từng cột (pallet có 2 hốc). Mẫu cách mọi điểm template >= ``clearance``, nên
+        nhiễu depth và sai số pose cỡ 1-2 cm không bị tính nhầm là "có vật chắn".
+        Vật không có hốc (tấm phẳng, thùng) -> K = 0. Kết quả được cache theo ``z_min``.
+        """
+        from scipy.ndimage import label
+
+        cache = self.__dict__.setdefault("_free_cache", {})
+        key = round(float(z_min), 4)
+        if key not in cache:
+            lo, hi = self.bounds
+            ys = np.arange(lo[1] + clearance, hi[1] - clearance + 1e-9, spacing)
+            zs = np.arange(max(lo[2], z_min) + 0.01, hi[2] - 0.01 + 1e-9, spacing / 2)
+            X = lo[0] + np.asarray(depths, dtype=float)
+            Y, Z, XX = np.meshgrid(ys, zs, X, indexing="ij")
+            S = np.stack([XX, Y, Z], axis=-1)                       # (ny, nz, D, 3)
+            if S.size:
+                far = self.kdtree().query(S.reshape(-1, 3))[0].reshape(S.shape[:3]) >= clearance
+                hole, _ = label(far.all(axis=2))
+                S, hole = S[hole > 0], hole[hole > 0]
+            else:
+                S, hole = np.zeros((0, len(X), 3)), np.zeros(0, dtype=int)
+            if len(S) > max_columns:
+                pick = np.linspace(0, len(S) - 1, max_columns).astype(int)
+                S, hole = S[pick], hole[pick]
+            cache[key] = (S, hole)
+        return cache[key]
 
     def save(self, path) -> None:
         path = Path(path)

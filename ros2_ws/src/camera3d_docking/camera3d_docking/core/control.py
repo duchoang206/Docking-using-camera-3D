@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from enum import Enum
+from typing import NamedTuple
 
 
 def _wrap(a: float) -> float:
@@ -50,6 +51,20 @@ def smooth_control(x: float, y: float, yaw: float, p: ControlLawParams, backward
     return v, kappa * v
 
 
+class PathError(NamedTuple):
+    """Sai số của robot so với ĐƯỜNG VÀO (trục x của đích)."""
+    remaining: float      # quãng còn lại dọc đường vào (m, > 0 khi chưa tới)
+    lateral: float        # robot lệch sang TRÁI đường vào (m)
+    heading: float        # robot quay TRÁI so với hướng đích (rad)
+
+
+def path_error(x: float, y: float, yaw: float, backward: bool = False) -> PathError:
+    """Sai số từ đích (x, y, yaw) đo trong frame robot (base_link)."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    ahead = c * x + s * y
+    return PathError(-ahead if backward else ahead, s * x - c * y, _wrap(-yaw))
+
+
 class DockState(str, Enum):
     IDLE = "IDLE"
     WAIT_DETECTION = "WAIT_DETECTION"
@@ -74,20 +89,30 @@ class FsmParams:
     acc_v: float = 0.5                # giới hạn gia tốc (m/s²)
     acc_w: float = 1.5                # (rad/s²)
     backward: bool = False            # lùi vào (xe nâng càng phía sau)
+    # Còn cách đích align_at (m) mà chưa thẳng hàng thì lùi ra thử lại, không đâm vào khối pallet.
+    # Đặt = độ sâu càng vào hốc + 0.1 (0: không kiểm tra). PID cần ~1 m để thẳng hàng, nên điểm xuất
+    # phát phải cách đích >= align_at + 1.0 và retreat_distance >= 0.8.
+    align_at: float = 0.0
+    align_tol_y: float = 0.03
+    align_tol_yaw_deg: float = 2.0
 
 
 class DockingFSM:
     """IDLE → WAIT_DETECTION → APPROACH → BLIND → DOCKED  (lỗi: RETREAT → thử lại | FAILED)."""
 
-    def __init__(self, law: ControlLawParams | None = None, params: FsmParams | None = None):
+    def __init__(self, law: ControlLawParams | None = None, params: FsmParams | None = None,
+                 controller=None):
+        """``controller(x, y, yaw, dt) -> (v, ω)`` thay luật Park–Kuipers, vd. core.pid.PidController."""
         self.law = law or ControlLawParams()
         self.p = params or FsmParams()
+        self.controller = controller
         self.state = DockState.IDLE
         self.message = ""
         self.retries = 0
         self._v = self._w = 0.0
         self._t_state = self._t_start = self._t_last = 0.0
         self._retreated = 0.0
+        self._aligned = False
 
     # ------------------------------------------------------------------ điều khiển vòng ngoài
     def start(self, now: float) -> None:
@@ -109,9 +134,7 @@ class DockingFSM:
 
     def _remaining(self, tgt) -> float:
         """Quãng còn lại dọc trục đích (dương = chưa tới)."""
-        x, y, yaw = tgt
-        along = -(math.cos(yaw) * -x + math.sin(yaw) * -y)  # = −x của robot trong frame đích
-        return -along if self.p.backward else along
+        return path_error(*tgt, backward=self.p.backward).remaining
 
     def _limit(self, v: float, w: float, dt: float):
         dv = self.p.acc_v * dt
@@ -148,6 +171,9 @@ class DockingFSM:
         if s == DockState.WAIT_DETECTION:
             if target_base is not None and fresh:
                 self._set(DockState.APPROACH, now, "Đang tiếp cận")
+                self._aligned = False
+                if self.controller is not None:
+                    self.controller.reset()
             elif now - self._t_state > p.detection_timeout:
                 self._set(DockState.FAILED, now, "Không phát hiện được vật")
             self._v = self._w = 0.0
@@ -173,13 +199,23 @@ class DockingFSM:
             self._set(DockState.DOCKED, now, f"Đã dock (còn {100 * remaining:.1f} cm)")
             self._v = self._w = 0.0
             return 0.0, 0.0
+        if remaining < p.align_at and not self._aligned:
+            e = path_error(*target_base, backward=p.backward)
+            if abs(e.lateral) > p.align_tol_y or abs(math.degrees(e.heading)) > p.align_tol_yaw_deg:
+                self._fail_or_retry(now, f"Chưa thẳng hàng: lệch {100 * e.lateral:+.1f} cm, "
+                                         f"{math.degrees(e.heading):+.1f}°")
+                return self._limit(0.0, 0.0, dt)
+            self._aligned = True
         if s == DockState.APPROACH:
             if remaining < p.blind_zone:
                 self._set(DockState.BLIND, now, "Vào vùng mù — bám theo pose giữ trong odom")
             elif not fresh:
                 self._fail_or_retry(now, "Mất dấu vật")
                 return self._limit(0.0, 0.0, dt)
-        v, w = smooth_control(*target_base, self.law, backward=p.backward)
+        if self.controller is not None:
+            v, w = self.controller(*target_base, dt)
+        else:
+            v, w = smooth_control(*target_base, self.law, backward=p.backward)
         if self.state == DockState.BLIND and abs(v) > p.blind_speed:
             scale = p.blind_speed / abs(v)
             v, w = v * scale, w * scale

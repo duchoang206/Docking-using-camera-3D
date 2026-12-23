@@ -160,3 +160,52 @@ def test_icp_coverage_ignores_grazing_surfaces(pallet_tpl, pallet_grid):
 def test_icp_handles_too_few_points(pallet_tpl):
     res = reg.icp_point_to_plane(np.zeros((5, 3)), pallet_tpl, g.T_from_xyz_yaw(1.0, 0, 0, 0))
     assert not res.converged and res.score == 0.0
+
+
+def _icp_in_clutter(tpl, extra, x, y, yaw_deg, seed=0):
+    """ICP xuất phát ĐÚNG pose thật trong cảnh có vật xung quanh -> (kết quả, sai vị trí, sai yaw)."""
+    sc = syn.render_scene([(s.euro_pallet_boxes(), x, y, np.radians(yaw_deg))], extra_boxes=extra,
+                          noise=s.DepthNoise(), rng=np.random.default_rng(seed))
+    res = reg.icp_point_to_plane(_prep(sc["points_base"]), tpl,
+                                 g.T_from_xyz_yaw(x, y, 0.0, np.radians(yaw_deg)),
+                                 camera_pos_base=sc["camera_pos_base"])
+    return (res,) + _err(res.T_base_obj, x, y, yaw_deg)
+
+
+def test_icp_not_dragged_sideways_by_neighbours(pallet_tpl):
+    """Hai chồng hàng cách pallet 5 cm: trước đây ICP trượt ngang 14-60 cm dù xuất phát đúng."""
+    for x, yaw in ((1.0, 30.0), (2.0, -15.0)):
+        extra = syn.warehouse_clutter("row_load", x, 0.0, np.radians(yaw))
+        res, dpos, dyaw = _icp_in_clutter(pallet_tpl, extra, x, 0.0, yaw)
+        assert dpos < 0.015 and dyaw < 1.0, (x, yaw, dpos, dyaw)
+        assert res.blocked < 0.1
+
+
+def test_icp_height_stays_on_floor_when_cargo_hides_deck(pallet_tpl):
+    """Hàng xếp phẳng với mặt trước, che hết mặt ván: trước đây mẫu trượt LÊN theo mặt thùng 5-7 cm."""
+    cargo = s.place_boxes([s.Box((0.5, 0.0, 0.144 + 0.45), (1.0, 0.76, 0.90))], 1.5, 0.0, np.radians(-15.0))
+    res, dpos, _ = _icp_in_clutter(pallet_tpl, cargo, 1.5, 0.0, -15.0)
+    assert abs(res.T_base_obj[2, 3]) < 0.01 and dpos < 0.015
+    assert res.blocked < 0.1
+
+
+def test_icp_blocked_tells_solid_box_from_pallet(pallet_tpl):
+    solid = [s.Box((0.6, 0.0, 0.072), (1.2, 0.8, 0.144))]
+    for boxes_fn, lo, hi in ((lambda: solid, 0.7, 1.0), (s.euro_pallet_boxes, 0.0, 0.05)):
+        sc = _scene(1.5, 0.0, 10.0, boxes_fn=boxes_fn)
+        res = reg.icp_point_to_plane(_prep(sc["points_base"]), pallet_tpl,
+                                     g.T_from_xyz_yaw(1.5, 0.0, 0.0, np.radians(10.0)),
+                                     camera_pos_base=sc["camera_pos_base"])
+        assert lo <= res.blocked <= hi
+
+
+def test_icp_front_exposes_match_on_second_block_row(pallet_tpl):
+    """Hàng khối THỨ HAI của mẫu khớp vào mặt thùng đặc: hốc trống, chỉ lộ ra vì mặt trước không có gì."""
+    solid = [s.Box((0.6, 0.0, 0.072), (1.2, 0.8, 0.144))]
+    for boxes_fn, shift, lo, hi in ((lambda: solid, -0.5275, 0.0, 0.05), (s.euro_pallet_boxes, 0.0, 0.9, 1.0)):
+        sc = _scene(1.5, 0.0, 0.0, boxes_fn=boxes_fn)
+        res = reg.icp_point_to_plane(_prep(sc["points_base"]), pallet_tpl,
+                                     g.T_from_xyz_yaw(1.5 + shift, 0.0, 0.0, 0.0),
+                                     camera_pos_base=sc["camera_pos_base"])
+        assert abs(g.pose2d(res.T_base_obj)[0] - 1.5 - shift) < 0.01 and res.blocked < 0.05
+        assert lo <= res.front <= hi

@@ -9,6 +9,20 @@ docking_controller:
     dock_offset_y: 0.0
     dock_offset_yaw_deg: 0.0
     backward: false                # true: lùi vào (xe nâng có càng phía sau, camera phía sau)
+    staging_distance: 1.6          # ~/staging_pose cách mặt vật bao xa (m)
+    controller: smooth             # smooth: Park–Kuipers, êm, chỉ thẳng hàng KHI TỚI ĐÍCH
+                                   # pid: thẳng hàng trong ~1 m đầu -> dùng khi càng phải vào hốc pallet
+    pid:                           # PID tầng: lệch ngang -> góc lái -> ω (chỉ dùng khi controller: pid)
+      kp_dist: 0.6                 # quãng còn lại (m) -> v (m/s)
+      kp_lat: 4.0                  # lệch ngang (m) -> góc lái (rad); giảm nếu robot lắc
+      ki_lat: 0.0
+      heading_max_deg: 30.0        # góc cắt vào đường tối đa
+      kp_yaw: 2.0                  # lệch góc (rad) -> ω (rad/s); giữ >= 2.5·v_max·kp_lat
+      ki_yaw: 0.0
+      kd_yaw: 0.0
+      v_max: 0.2
+      v_min: 0.02
+      w_max: 0.6
     law:                           # luật Park–Kuipers (giống nav2_graceful_controller)
       k_phi: 3.0
       k_delta: 2.0
@@ -30,3 +44,8 @@ docking_controller:
       retreat_speed: 0.1
       acc_v: 0.5
       acc_w: 1.5
+      # Chốt an toàn khi càng vào hốc: còn cách đích align_at mà chưa thẳng hàng thì lùi ra thử lại.
+      # Đặt = độ sâu càng vào hốc + 0.1, cùng với retreat_distance >= 0.8. 0 = không kiểm tra.
+      align_at: 0.0
+      align_tol_y: 0.03
+      align_tol_yaw_deg: 2.0

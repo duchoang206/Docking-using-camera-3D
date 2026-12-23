@@ -32,10 +32,17 @@ pose_estimator:
       min_observability: 0.008     # thấp hơn -> DEGENERATE (vật phẳng, thiếu đặc trưng)
     quality:
       min_coverage: 0.35
-      min_inlier_ratio: 0.5
+      min_inlier_ratio: 0.7
       max_rmse: 0.015
       max_sigma_xy: 0.02
       max_sigma_yaw_deg: 1.5
+      max_blocked: 0.8             # hốc càng bị chắn quá tỷ lệ này -> BLOCKED (thùng đặc, vật to trong
+                                   # hốc). Kệ có hàng nằm giữa hai cột: đặt 1.1 để tắt
+      max_dz: 0.018                # vật đứng trên sàn nên z phải ~0; lệch hơn là khớp nhầm vật
+      min_front: 0.25              # phải thấy ít nhất 25% mặt trước vật, nếu không là khớp phần phía
+                                   # sau của mẫu vào một thùng đặc (0: tắt)
+      max_extra_width: 0.05        # mặt trước vật thật dài hơn mẫu quá mức này (m) -> sai mẫu, vd pallet
+                                   # 1.0 m với mẫu 0.8 m: vẫn khớp đẹp nhưng lệch ngang tới 37 cm
       ambiguity_ratio: 0.9
     kalman:
       q_xy: 0.005

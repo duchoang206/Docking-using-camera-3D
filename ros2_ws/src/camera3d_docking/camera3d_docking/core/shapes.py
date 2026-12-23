@@ -110,12 +110,17 @@ def raycast_boxes(origin, dirs, boxes, floor_z=None, max_range=np.inf):
     n_rays = len(D)
     t_best = np.full(n_rays, np.inf)
     n_best = np.zeros((n_rays, 3))
-    rows = np.arange(n_rays)
+    D2 = (D * D).sum(axis=1)
     for b in boxes:
-        Rt = rot_z(b.yaw).T                         # world -> cục bộ
-        ol = Rt @ (o - np.asarray(b.center, dtype=float))
-        dl = D @ Rt.T
+        oc = np.asarray(b.center, dtype=float) - o
         half = np.asarray(b.size, dtype=float) / 2.0
+        # Chỉ xét tia đi qua hình cầu bao hộp: nhanh hơn nhiều khi cảnh có hàng chục hộp nhỏ.
+        near = np.flatnonzero((D @ oc) ** 2 >= (oc @ oc - (half @ half) * 1.0001) * D2)
+        if not len(near):
+            continue
+        Rt = rot_z(b.yaw).T                         # world -> cục bộ
+        ol = -Rt @ oc
+        dl = D[near] @ Rt.T
         with np.errstate(divide="ignore", invalid="ignore"):
             inv = 1.0 / dl
             t1 = (-half - ol) * inv
@@ -126,14 +131,14 @@ def raycast_boxes(origin, dirs, boxes, floor_z=None, max_range=np.inf):
         tmax = np.where(np.isnan(tmax), np.inf, tmax)
         t_in = tmin.max(axis=1)
         t_out = tmax.min(axis=1)
-        hit = (t_in <= t_out) & (t_in > 1e-9) & (t_in < t_best)
-        if not hit.any():
+        hit = np.flatnonzero((t_in <= t_out) & (t_in > 1e-9) & (t_in < t_best[near]))
+        if not len(hit):
             continue
-        ax = tmin.argmax(axis=1)
-        nl = np.zeros((n_rays, 3))
-        nl[rows, ax] = -np.sign(dl[rows, ax])
-        t_best[hit] = t_in[hit]
-        n_best[hit] = nl[hit] @ Rt                   # cục bộ -> world
+        ax = tmin[hit].argmax(axis=1)
+        nl = np.zeros((len(hit), 3))
+        nl[np.arange(len(hit)), ax] = -np.sign(dl[hit, ax])
+        t_best[near[hit]] = t_in[hit]
+        n_best[near[hit]] = nl @ Rt                  # cục bộ -> world
     if floor_z is not None:
         with np.errstate(divide="ignore", invalid="ignore"):
             tf = (floor_z - o[2]) / D[:, 2]
