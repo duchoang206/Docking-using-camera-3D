@@ -1,0 +1,4 @@
+# Cho ứng dụng đo góc lệch (Docker, hoặc chạy thẳng trên Windows). ROS 2 thì dùng numpy, scipy của apt.
+numpy==2.5.5
+scipy==1.18.1
+pyserial==3.5

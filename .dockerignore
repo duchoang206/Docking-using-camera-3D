@@ -1,0 +1,5 @@
+# Chỉ đưa vào image phần ứng dụng cần
+*
+!requirements.txt
+!ros2_ws/src/camera3d_docking/camera3d_docking
+**/__pycache__

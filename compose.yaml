@@ -1,0 +1,21 @@
+# docker compose up -d --build     rồi mở http://localhost:8765
+#
+# Windows: chạy start.bat, nó gọi file này rồi chuyển hình từ camera vào container.
+# Ubuntu:  chạy ./start.sh, nó ghép thêm compose.usb.yaml để container đọc thẳng camera.
+name: do-goc-lech
+services:
+  app:
+    build:
+      context: .
+      args:
+        CAMERAS: ${CAMERAS:-realsense}
+    image: do-goc-lech
+    restart: unless-stopped
+    ports:
+      - "${BIND:-127.0.0.1}:${PORT:-8765}:8765"   # BIND=0.0.0.0: cho máy khác trong mạng mở được
+    volumes:
+      - ${DATA_DIR:-data}:/data                   # vật đã khai báo và cài đặt
+    extra_hosts:
+      - host.docker.internal:host-gateway         # gửi UDP cho chương trình chạy ngay trên máy này
+volumes:
+  data:

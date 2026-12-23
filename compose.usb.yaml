@@ -1,0 +1,11 @@
+# Chỉ dùng trên máy Linux: cho container đọc thẳng camera và cổng nối tiếp, cắm lúc nào cũng nhận.
+services:
+  app:
+    volumes:
+      - /dev:/dev
+      - /run/udev:/run/udev:ro
+    device_cgroup_rules:
+      - "c 81:* rmw"      # /dev/video*
+      - "c 189:* rmw"     # /dev/bus/usb
+      - "c 188:* rmw"     # /dev/ttyUSB*: robot nối qua cổng nối tiếp
+      - "c 166:* rmw"     # /dev/ttyACM*
