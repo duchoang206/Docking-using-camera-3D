@@ -486,17 +486,17 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
     <text x="231" y="284" text-anchor="middle" class="s tbad">không</text>
     <rect x="250" y="150" width="220" height="58" rx="8" class="box-a"/>
     <text x="360" y="174" text-anchor="middle" class="b">Bám: ICP từ pose dự đoán</text>
-    <text x="360" y="194" text-anchor="middle" class="s">≈ 10 ms mỗi khung</text>
+    <text x="360" y="194" text-anchor="middle" class="s">≈ 20 ms mỗi khung</text>
     <rect x="250" y="262" width="220" height="58" rx="8" class="box-a"/>
     <text x="360" y="286" text-anchor="middle" class="b">Tìm 2.5D → top-5 → ICP</text>
-    <text x="360" y="306" text-anchor="middle" class="s">≈ 100 ms, chỉ khi mất dấu</text>
+    <text x="360" y="306" text-anchor="middle" class="s">≈ 200 ms, chỉ khi mất dấu</text>
     <line x1="360" y1="208" x2="360" y2="260" class="ln dash" marker-end="url(#ah4)"/>
     <text x="352" y="238" text-anchor="end" class="s">nhảy cóc → tìm lại</text>
     <path d="M470 179 H520 V235 H558" class="ln" marker-end="url(#ah4)"/>
     <path d="M470 291 H520 V235" class="ln"/>
     <rect x="560" y="206" width="170" height="58" rx="8" class="box"/>
     <text x="645" y="230" text-anchor="middle" class="b">Cổng chất lượng</text>
-    <text x="645" y="250" text-anchor="middle" class="s">6 tiêu chí (mục 1.9)</text>
+    <text x="645" y="250" text-anchor="middle" class="s">11 tiêu chí (mục 1.9)</text>
     <path d="M730 235 H750 V179 H768" class="ln" marker-end="url(#ah4)"/>
     <text x="759" y="172" text-anchor="middle" class="s tok b">OK</text>
     <rect x="770" y="150" width="180" height="58" rx="8" class="box-ok"/>
@@ -592,15 +592,20 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
 </figure>
 
 <h3 id="k-quality"><span class="num">1.9</span>Cổng chất lượng: thà không trả lời còn hơn trả lời sai</h3>
-<p>Một pose sai mà không có cảnh báo có thể làm robot đâm vào vật. Vì vậy mọi kết quả ICP phải qua <strong>6 tiêu chí</strong> trước khi được phát. Ngưỡng mặc định nằm trong <code>config/estimator.yaml</code>:</p>
+<p>Một pose sai mà không có cảnh báo có thể làm robot đâm vào vật. Vì vậy mọi kết quả ICP phải qua <strong>11 tiêu chí</strong> trước khi được phát. Ngưỡng mặc định nằm trong <code>config/estimator.yaml</code>:</p>
 <div class="tbl"><table>
   <thead><tr><th>Tiêu chí</th><th>Ý nghĩa</th><th>Ngưỡng</th><th>Không đạt →</th></tr></thead>
   <tbody>
     <tr><td><code>coverage</code></td><td>Tỷ lệ điểm template quay về camera (bỏ mặt nhìn quá xiên, &gt; 75°) có điểm cảnh trong vòng 3 cm</td><td class="num">≥ 0,35</td><td><span class="pill warn">LOW_QUALITY</span></td></tr>
-    <tr><td><code>inlier_ratio</code></td><td>Tỷ lệ điểm cảnh quanh vật nằm sát bề mặt template (&lt; 2 cm)</td><td class="num">≥ 0,5</td><td><span class="pill warn">LOW_QUALITY</span></td></tr>
+    <tr><td><code>inlier_ratio</code></td><td>Tỷ lệ điểm cảnh quanh vật nằm sát bề mặt template (&lt; 2 cm)</td><td class="num">≥ 0,7</td><td><span class="pill warn">LOW_QUALITY</span></td></tr>
     <tr><td><code>rmse</code></td><td>Sai lệch trung bình theo pháp tuyến của các inlier</td><td class="num">≤ 1,5 cm</td><td><span class="pill warn">LOW_QUALITY</span></td></tr>
     <tr><td><code>observability</code></td><td>Dịch thử 3 cm sang ngang hoặc xoay thử 1,5°: chi phí có tăng rõ không?</td><td class="num">≥ 0,008</td><td><span class="pill bad">DEGENERATE</span></td></tr>
     <tr><td><code>sigma_xy</code>, <code>sigma_yaw</code></td><td>Độ bất định ước lượng từ ICP (đã nhân hệ số 25 cho thận trọng)</td><td class="num">≤ 2 cm; ≤ 1,5°</td><td><span class="pill warn">LOW_QUALITY</span></td></tr>
+    <tr><td><code>front</code></td><td>Tỷ lệ mặt trước vật có điểm cảnh. Khớp vào hàng khối phía sau thì mặt trước trống trơn</td><td class="num">≥ 0,25</td><td><span class="pill warn">LOW_QUALITY</span></td></tr>
+    <tr><td><code>extra_width</code></td><td>Mặt trước vật thật dài hơn template bao nhiêu: pallet khác cỡ, hoặc đồ áp sát hai bên</td><td class="num">≤ 5 cm</td><td><span class="pill warn">LOW_QUALITY</span></td></tr>
+    <tr><td><code>dz</code></td><td>Vật đứng trên sàn nên độ cao phải gần 0. Kệ kho giả làm pallet thì lơ lửng khoảng 2 cm</td><td class="num">≤ 1,8 cm</td><td><span class="pill warn">LOW_QUALITY</span></td></tr>
+    <tr><td>Một phần vật</td><td>Có chỗ đứng gần hơn giải thích được cả các điểm này: đang khớp hai chân sau thành hai chân trước</td><td class="num">không có</td><td><span class="pill warn">LOW_QUALITY</span></td></tr>
+    <tr><td><code>blocked</code></td><td>Tỷ lệ chỗ phải trống (hốc càng) lại có điểm: thùng đặc cùng cỡ, hoặc hốc bị chắn</td><td class="num">≤ 0,8</td><td><span class="pill bad">BLOCKED</span></td></tr>
     <tr><td>Mơ hồ</td><td>Ứng viên tốt nhì ở chỗ khác (&gt; 5 cm hoặc &gt; 3°) có điểm ≥ 0,9 × tốt nhất</td><td class="num">tỷ số &lt; 0,9</td><td><span class="pill bad">AMBIGUOUS</span></td></tr>
   </tbody>
 </table></div>
@@ -613,20 +618,23 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
 </figure>
 <div class="note">
   <span class="lbl">Bảng trạng thái của estimator</span>
-  <p><span class="pill ok">OK</span> pose đạt mọi tiêu chí, đã phát. <span class="pill info">BLIND_HOLD</span> robot đã vào vùng mù, đang phát pose giữ từ Kalman. <span class="pill warn">NO_POINTS</span> ROI có dưới 50 điểm. <span class="pill warn">NOT_FOUND</span> tìm kiếm không có ứng viên nào. <span class="pill warn">LOW_QUALITY</span>, <span class="pill bad">DEGENERATE</span>, <span class="pill bad">AMBIGUOUS</span> như bảng trên.</p>
+  <p><span class="pill ok">OK</span> pose đạt mọi tiêu chí, đã phát. <span class="pill info">BLIND_HOLD</span> robot đã vào vùng mù, đang phát pose giữ từ Kalman. <span class="pill warn">NO_POINTS</span> ROI có dưới 50 điểm. <span class="pill warn">NOT_FOUND</span> tìm kiếm không có ứng viên nào. <span class="pill warn">LOW_QUALITY</span>, <span class="pill bad">DEGENERATE</span>, <span class="pill bad">AMBIGUOUS</span>, <span class="pill bad">BLOCKED</span> như bảng trên.</p>
 </div>
-<div class="note warn">
-  <span class="lbl">Giới hạn đã biết: vật lạ nằm sát vật cần dock</span>
-  <p>Thử nghiệm làm sau khi sổ tay ra đời (<code>benchmark --seg-study</code>, 40 tư thế mỗi cảnh, pallet cách 1,0–2,5 m) cho thấy bản hiện tại, chỉ dùng hình học, <strong>chưa chịu được vật lạ nằm sát vật</strong>: điểm của tường hoặc hàng hóa bị khớp nhầm, và có lúc vẫn báo <span class="pill ok">OK</span> với pose sai. Ở cảnh sạch thì 40/40 OK, không lần nào sai.</p>
+<div class="note">
+  <span class="lbl">Vật lạ nằm sát vật cần dock</span>
+  <p>Bản đầu tiên khớp nhầm điểm của tường và hàng hóa quanh pallet, có lúc vẫn báo <span class="pill ok">OK</span> với pose sai. Bản hiện tại đã sửa. Mỗi cảnh đo 40 tư thế mô phỏng, pallet cách 1,0–2,5 m:</p>
   <div class="tbl" style="margin:10px 0 12px"><table>
-    <thead><tr><th>Cảnh</th><th>Báo OK</th><th>Trong đó sai (&gt; 2 cm hoặc &gt; 2°)</th></tr></thead>
+    <thead><tr><th>Cảnh</th><th>Bản đầu: OK (trong đó sai)</th><th>Hiện tại: OK (trong đó sai)</th></tr></thead>
     <tbody>
-      <tr><td>Tường sát sau pallet (5 cm)</td><td class="num">22/40</td><td class="num"><strong>8</strong></td></tr>
-      <tr><td>Pallet có hàng chồng, nhô ra 2 cm</td><td class="num">8/40</td><td class="num"><strong>8</strong></td></tr>
-      <tr><td>Giữa dãy hàng (khe 5 cm) + tường</td><td class="num">1/40</td><td class="num"><strong>1</strong></td></tr>
+      <tr><td>Không có gì</td><td class="num">40 (0)</td><td class="num">40 (0)</td></tr>
+      <tr><td>Tường cách mặt sau 5 cm</td><td class="num">25 (8)</td><td class="num">40 (0)</td></tr>
+      <tr><td>Thùng hàng xếp ở trên</td><td class="num">9 (9)</td><td class="num">40 (0)</td></tr>
+      <tr><td>Chồng hàng hai bên cách 5 cm, tường phía sau</td><td class="num">0</td><td class="num">40 (0)</td></tr>
+      <tr><td>Như trên, thêm hàng xếp trên pallet</td><td class="num">1 (1)</td><td class="num">40 (0)</td></tr>
+      <tr><td>Thay pallet bằng thùng đặc cùng cỡ</td><td class="num">36 (36)</td><td class="num">0</td></tr>
     </tbody>
   </table></div>
-  <p>Cho tới khi thuật toán được sửa: dọn trống quanh chỗ dock. Nếu vật lạ chỉ nằm phía trên hoặc phía sau vật, hạ <code>roi.max</code> z xuống ngay trên vật (pallet: 0,20); đừng dùng cách này khi có hàng sát hai bên, vì lúc đó nhận sai còn nhiều hơn. Luôn nghiệm thu theo B6 và B8 tại chỗ dock thật. Nhánh <code>feat/segmentation-mask</code> (chưa gộp vào <code>main</code>) thử thêm mặt nạ segmentation: với mặt nạ đúng từng pixel thì cả ba cảnh trên đều 40/40, không sai; số liệu đầy đủ nằm trong README của nhánh đó.</p>
+  <p>Còn hai giới hạn: hai vật <strong>giống hệt</strong> áp sát nhau thì báo <span class="pill bad">AMBIGUOUS</span>, và camera gắn cao trên 0,3 m thì pallet có hàng hay bị từ chối vì hàng che mất hốc càng. Các số trên là mô phỏng, nên vẫn phải nghiệm thu theo B6 và B8 tại chỗ dock thật. Nguyên nhân và cách sửa từng lỗi: <code>knowledge/BAI_TOAN_POINT_CLOUD.md</code>.</p>
 </div>
 
 <h3 id="k-kalman"><span class="num">1.10</span>Bộ lọc Kalman và vùng mù</h3>
@@ -811,12 +819,14 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
     ├── camera3d_docking/
     │   ├── camera3d_docking/core/   <span class="d"># thuật toán, chỉ numpy + scipy</span>
     │   ├── camera3d_docking/ros/    <span class="d"># node pose_estimator, docking_controller, cloud_saver</span>
-    │   ├── camera3d_docking/tools/  <span class="d"># make_template, benchmark</span>
+    │   ├── camera3d_docking/app/    <span class="d"># ứng dụng đo góc lệch trên trình duyệt, không cần ROS</span>
+    │   ├── camera3d_docking/cameras/ <span class="d"># đọc thẳng RealSense, Orbbec, OAK-D, không cần ROS</span>
+    │   ├── camera3d_docking/tools/  <span class="d"># make_template, benchmark, calibrate_camera, live, sim_docking</span>
     │   ├── <span class="y">config/</span>      <span class="d"># estimator.yaml · controller.yaml · nav2_docking.yaml</span>
     │   ├── <span class="y">launch/</span>      <span class="d"># estimator · docking · nav2_docking (.launch.py)</span>
     │   ├── <span class="y">templates/</span>   <span class="d"># euro_pallet.npz · rack.npz · v_dock.npz</span>
     │   ├── rviz/docking.rviz
-    │   └── test/        <span class="d"># 102 test (pytest)</span>
+    │   └── test/        <span class="d"># kiểm thử (pytest)</span>
     └── camera3d_docking_sim/
         ├── worlds/ · models/docking_bot/ · config/bridge.yaml
         ├── launch/sim.launch.py
@@ -1064,7 +1074,8 @@ data: 'DOCKED: Đã dock (còn 0.9 cm)'</pre></div>
     <tr><td><code>min_points_per_voxel</code></td><td>1</td><td>Đặt 2–3 để lọc “flying pixels” của camera stereo.</td></tr>
     <tr><td><code>dock_offset_x</code> (controller)</td><td>−0.35 m</td><td>Vị trí dừng của <code>base_link</code> so với mặt vật: −(khoảng base_link tới mũi xe + khe hở). Dương nếu càng nâng đi vào pallet.</td></tr>
     <tr><td><code>backward</code> (controller)</td><td><code>false</code></td><td><code>true</code> khi lùi vào (xe nâng có càng và camera phía sau).</td></tr>
-    <tr><td><code>law.v_max</code> (controller)</td><td>0.2 m/s</td><td>Robot thật: bắt đầu với 0.1 m/s.</td></tr>
+    <tr><td><code>controller</code> (controller)</td><td><code>smooth</code></td><td><code>pid</code> cho xe nâng: thẳng hàng trong khoảng 1 m đầu, trước khi càng vào hốc.</td></tr>
+    <tr><td><code>law.v_max</code>, <code>pid.v_max</code> (controller)</td><td>0.2 m/s</td><td>Robot thật: bắt đầu với 0.1 m/s.</td></tr>
     <tr><td><code>fsm.blind_zone</code>, <code>blind_zone_distance</code></td><td>0.6 m; 0.6 m</td><td>Ít nhất bằng tầm gần nhất của camera + 0,2 m.</td></tr>
   </tbody>
 </table></div>
@@ -1165,7 +1176,8 @@ data: 'DOCKED: Đã dock (còn 0.9 cm)'</pre></div>
     <tr><td>Cảnh báo “Chưa tra được TF — bỏ khung”</td><td>Chưa có odom/TF, hoặc lệch đồng hồ</td><td>Kiểm tra nguồn TF <code>odom→base_link</code>; trong mô phỏng phải có <code>use_sim_time:=true</code>.</td></tr>
     <tr><td>Lỗi numpy/scipy “dtype size changed”</td><td>numpy 2.x trong <code>~/.local</code></td><td><code>source env.sh</code> trước khi chạy.</td></tr>
     <tr><td>Robot lắc qua lại khi tiến vào</td><td>Luật điều khiển quá gắt so với đế robot</td><td>Giảm <code>law.k_phi</code>, <code>law.k_delta</code>, <code>law.v_max</code>; kiểm tra <code>fsm.acc_v</code>, <code>fsm.acc_w</code>.</td></tr>
-    <tr><td>Báo <code>OK</code> nhưng robot vào lệch hẳn hoặc lệch hướng</td><td>Vật lạ sát vật (tường ngay sau, hàng chồng, hàng sát bên) bị khớp nhầm</td><td>Dọn trống quanh chỗ dock; xem khung “Giới hạn đã biết” ở mục 1.9.</td></tr>
+    <tr><td>Báo <code>OK</code> nhưng robot vào lệch hẳn hoặc lệch hướng</td><td>Camera hiệu chuẩn sai góc xoay ngang (lệch 1° là sai 2,6 cm ở 1,5 m)</td><td>Chạy lại <code>calibrate_camera</code>, xem B4.</td></tr>
+    <tr><td>Đã tới đích nhưng lúc càng vào hốc vẫn còn lệch hướng</td><td>Luật <code>smooth</code> chỉ thẳng hàng khi tới đích</td><td>Đặt <code>controller: pid</code> trong <code>config/controller.yaml</code>, xuất phát cách điểm dừng ít nhất 1,4 m.</td></tr>
     <tr><td><code>BLIND_HOLD</code> xuất hiện</td><td>Bình thường khi robot đã rất gần vật</td><td>Không cần làm gì.</td></tr>
   </tbody>
 </table></div>

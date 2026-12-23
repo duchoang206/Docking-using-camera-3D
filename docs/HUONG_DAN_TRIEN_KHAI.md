@@ -27,7 +27,8 @@ B1 phần cứng → B2 cài đặt → B3 driver camera → B4 hiệu chuẩn �
 
 **Cách gắn camera:**
 
-- Cao 0.25–0.5 m, chúc xuống 5–15° (phải thấy được mép dưới của vật).
+- Cao 0.15–0.5 m, chúc xuống 5–15° (phải thấy được mép dưới của vật và mặt sàn).
+- **Pallet có hàng: gắn thấp, từ 0.3 m trở xuống.** Camera cao hơn thì hàng che mất hốc càng nên pallet hay bị từ chối (B6).
 - Gắn **cứng, không rung**.
 - Cáp USB3 ngắn, có khóa.
 - Tránh nắng chiếu thẳng vào camera stereo IR.
@@ -84,9 +85,10 @@ Tên tham số khác nhau giữa các phiên bản driver. Kiểm tra trước b
 # RealSense (realsense2_camera 4.5x)
 ros2 launch realsense2_camera rs_launch.py depth_module.depth_profile:=424x240x15 \
   pointcloud.enable:=true pointcloud.ordered_pc:=true \
-  spatial_filter.enable:=true temporal_filter.enable:=true
+  spatial_filter.enable:=true temporal_filter.enable:=false
 ```
 
+- Giữ `temporal_filter` **tắt**: bộ lọc này trộn hình cũ vào hình mới, nên khi robot chạy thì vị trí đo được bị trễ.
 - Xem tên topic cloud bằng `ros2 topic list | grep points`. Thường là `/camera/camera/depth/color/points`.
 - Đo tần số bằng `ros2 topic hz <topic>`.
 
@@ -94,7 +96,19 @@ ros2 launch realsense2_camera rs_launch.py depth_module.depth_profile:=424x240x1
 
 ## B4. Hiệu chuẩn vị trí camera (ngoại tham số)
 
-1. Đo vị trí và góc của camera so với `base_link`, rồi phát TF tĩnh tới **frame gốc của driver**. Với RealSense, frame gốc thường là `camera_link`:
+1. Tìm vị trí và góc của camera bằng công cụ có sẵn. Đặt một pallet trống cách robot 1.2–2 m, kéo thước từ `base_link` tới hai góc trước của pallet (x tới trước, y sang trái), rồi:
+
+```bash
+ros2 run camera3d_docking cloud_saver --ros-args -r points:=<topic cloud> -p count:=20 -p base_frame:=<frame_id của cloud>
+```
+
+```bash
+ros2 run camera3d_docking calibrate_camera --pcd cloud_*.pcd --corners 1.500 0.400 1.500 -0.400 -o mount.json
+```
+
+   Công cụ in ra x, y, z, roll, pitch, yaw. Yaw quan trọng nhất: lệch 1° là sai ngang 2.6 cm ở cự ly 1.5 m, và `floor_leveling` không sửa được.
+
+   Phát TF tĩnh tới **frame gốc của driver** bằng các số đó (góc đổi ra radian). Với RealSense, frame gốc thường là `camera_link`:
 
 ```bash
 ros2 run tf2_ros static_transform_publisher --x 0.25 --y 0 --z 0.30 --roll 0 --pitch 0.1745 --yaw 0 --frame-id base_link --child-frame-id camera_link
@@ -123,6 +137,7 @@ Frame vật có gốc tại **tâm mặt trước, trên sàn**. Trục +x hư�
 ros2 run camera3d_docking make_template pallet --depth 1.2 --width 0.8 --block-widths 0.10 0.145 0.10 -o ~/templates/pallet_kho_A.npz
 ```
 
+- Bề rộng khai sai quá 5 cm thì pallet bị từ chối (`max_extra_width`): pallet 1000 mm phải có template riêng.
 - Với kệ dùng `make_template rack --bay-width ... --beam-levels ...`.
 - Với trạm sạc dùng `make_template vdock ...`. **Nên làm dock rãnh chữ V**: mặt phẳng trơn sẽ bị từ chối (DEGENERATE).
 
@@ -172,7 +187,16 @@ ros2 run camera3d_docking make_template export-pcd vat.npz vat.pcd
 ros2 service call /docking_controller/start std_srvs/srv/Trigger
 ```
 
-2. Trên robot thật, bắt đầu với `law.v_max: 0.1` trong `config/controller.yaml`.
+2. Chọn luật điều khiển bằng tham số `controller` trong `config/controller.yaml`:
+
+   | `controller` | Thẳng hàng khi nào | Dùng cho |
+   |---|---|---|
+   | `smooth` (mặc định, Park–Kuipers) | Chỉ khi tới đích | Trạm sạc, đích nằm trước mặt vật |
+   | `pid` | Trong khoảng 1 m đầu | **Xe nâng**: càng phải thẳng trước khi vào hốc pallet |
+
+   Với xe nâng, đặt thêm `fsm.align_at` = độ sâu càng vào hốc + 0.1 và `fsm.retreat_distance` ≥ 0.8: chưa thẳng hàng thì robot lùi ra làm lại thay vì đâm vào khối gỗ.
+
+   Trên robot thật, bắt đầu với tốc độ tối đa 0.1 m/s (`law.v_max` hoặc `pid.v_max`).
 3. Các tham số chính:
 
 | Tham số | Ý nghĩa | Gợi ý |
@@ -181,11 +205,12 @@ ros2 service call /docking_controller/start std_srvs/srv/Trigger
 | `backward` | Lùi vào (xe nâng càng sau, camera sau) | `true` nếu camera gắn phía sau |
 | `fsm.blind_zone` | Từ đây đi theo pose giữ (camera có thể không thấy vật) | ≥ tầm gần nhất của camera + 0.2 m |
 | `fsm.goal_tol_x` | Sai số dừng dọc trục | 0.01 m |
-| `law.k_phi`, `law.k_delta` | Độ "gắt" của quỹ đạo | Giảm nếu robot lắc; tăng nếu vào chậm khớp hướng |
+| `law.k_phi`, `law.k_delta` | Độ "gắt" của quỹ đạo (`smooth`) | Giảm nếu robot lắc; tăng nếu vào chậm khớp hướng |
+| `pid.kp_lat`, `pid.kp_yaw` | Độ nhanh sửa lệch ngang, lệch góc (`pid`) | Giữ `kp_yaw` ≥ 2.5 · `v_max` · `kp_lat`; giảm `kp_lat` nếu robot lắc |
 | `fsm.acc_v`, `fsm.acc_w` | Giới hạn gia tốc | Theo khả năng đế robot |
 
 4. Dùng PlotJuggler (đã ghim trên taskbar) để vẽ `/cmd_vel` và các trường trong `/pose_estimator/status`.
-5. **Bắt đầu docking từ đủ xa: ≥ 1.2 m trước điểm dừng.** Đo trong Gazebo với xuất phát lệch −0.3 m / −20°:
+5. **Bắt đầu docking từ đủ xa: ≥ 1.2 m trước điểm dừng, xe nâng dùng `pid` thì ≥ 1.4 m.** Đo trong Gazebo với luật `smooth`, xuất phát lệch −0.3 m / −20°:
 
    | Quãng tiếp cận tới điểm dừng | Sai số yaw cuối | Sai số ngang cuối |
    |---|---|---|
@@ -256,6 +281,9 @@ Các trạng thái dưới đây đọc từ topic `/pose_estimator/status`.
 | `NO_POINTS` | Sai topic, thiếu TF `base_link→camera`, ROI không chứa vật | Kiểm tra `ros2 topic hz`, `ros2 run tf2_tools view_frames`, `roi.*` |
 | `NOT_FOUND` | Vật ngoài ROI, template sai loại | Nới ROI, kiểm tra template bằng CloudCompare |
 | `LOW_QUALITY` (coverage thấp) | Template khác vật thật, camera nhiễu, sai ngoại tham số | Quét template thật (B5 cách B), hiệu chuẩn lại (B4), `min_points_per_voxel: 2` |
+| `LOW_QUALITY` (vật rộng hơn mẫu) | Sai template, hoặc có đồ áp sát hai bên | Đo lại bề rộng, dọn trống hai bên |
+| `LOW_QUALITY` (đứng quá gần) | Phần trên của vật ở ngoài khung hình, chỉ còn thấy chân sau | Lùi ra, hoặc gắn camera cao hơn |
+| `BLOCKED` | Chỗ phải trống lại có vật: thùng đặc, hoặc đồ nằm trong hốc càng | Dọn hốc càng. Kệ có hàng nằm giữa hai cột: `quality.max_blocked: 1.1` |
 | `DEGENERATE` | Mặt vật phẳng, thiếu đặc trưng ngang | Làm dock chữ V, thêm vật mốc; hoặc chấp nhận rủi ro bằng cách hạ `icp.min_observability` |
 | `AMBIGUOUS` | Hai vật giống nhau trong ROI (pallet xếp cạnh nhau) | Thu hẹp `roi`, bật `use_expected_pose` |
 | `BLIND_HOLD` | Bình thường khi robot đã rất gần vật | — |
