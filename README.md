@@ -1,18 +1,19 @@
-# Đo góc lệch của pallet và vật bất kỳ bằng camera 3D
+# Đo góc lệch của pallet và vật bất kỳ bằng camera 3D hoặc lidar
 
-Cắm camera 3D, khai báo kích thước của vật, ứng dụng báo ngay vật đang **lệch bao nhiêu độ**, lệch ngang bao nhiêu và còn cách bao xa. Kết quả hiện trên trình duyệt và gửi được cho robot để chạy PID hoặc dẫn đường.
+Cắm camera 3D hoặc nối lidar, khai báo kích thước của vật, ứng dụng báo ngay vật đang **lệch bao nhiêu độ**, lệch ngang bao nhiêu và còn cách bao xa. Kết quả hiện trên trình duyệt và gửi được cho robot để chạy PID hoặc dẫn đường.
 
 ![Ứng dụng đang đo góc lệch của pallet](knowledge/ung-dung/do-goc.gif)
 
 - **Vật nào cũng được:** pallet, thùng, tủ, bàn, xe đẩy, kệ kho, trạm sạc, file CAD, hoặc quét thẳng bằng camera.
 - **Không phải huấn luyện AI**, không cần card đồ họa, không cần mạng khi chạy.
 - **Camera:** Intel RealSense dòng D400, Orbbec, Luxonis OAK-D.
+- **Lidar:** loại 3D quay từ 16 tia, Livox Mid-360, và lidar 2D. [Cách nối lidar](#dùng-lidar-thay-cho-camera).
 - **Máy tính:** Windows 10/11 hoặc Ubuntu, chạy trong Docker. Windows chưa có Docker vẫn chạy được.
 
 > [!IMPORTANT]
-> Mọi con số trong tài liệu này đo trên dữ liệu mô phỏng có nhiễu giống camera stereo. Ứng dụng chưa được thử với camera thật và robot thật. Trước khi cho xe tự chạy, hãy so kết quả với thước theo [mục Kiểm tra bằng thước](#kiểm-tra-bằng-thước-trước-khi-cho-xe-chạy).
+> Mọi con số trong tài liệu này đo trên dữ liệu mô phỏng có nhiễu giống camera stereo và lidar. Ứng dụng chưa được thử với camera, lidar và robot thật. Trước khi cho xe tự chạy, hãy so kết quả với thước theo [mục Kiểm tra bằng thước](#kiểm-tra-bằng-thước-trước-khi-cho-xe-chạy).
 
-**Mục lục:** [Cài đặt](#cài-đặt) · [Hướng dẫn sử dụng](#hướng-dẫn-sử-dụng) · [Nối với robot](#bước-5-nối-với-robot) · [Khi chưa nhận ra vật](#khi-ứng-dụng-chưa-nhận-ra-vật) · [Độ chính xác](#độ-chính-xác) · [Giới hạn](#giới-hạn) · [Docking, ROS 2, Nav2](#tự-lái-vào-vật-pid-ros-2-nav2) · [Cách hoạt động](#cách-hoạt-động) · [Dành cho lập trình viên](#dành-cho-lập-trình-viên)
+**Mục lục:** [Cài đặt](#cài-đặt) · [Hướng dẫn sử dụng](#hướng-dẫn-sử-dụng) · [Nối với robot](#bước-5-nối-với-robot) · [Dùng lidar](#dùng-lidar-thay-cho-camera) · [Khi chưa nhận ra vật](#khi-ứng-dụng-chưa-nhận-ra-vật) · [Độ chính xác](#độ-chính-xác) · [Giới hạn](#giới-hạn) · [Docking, ROS 2, Nav2](#tự-lái-vào-vật-pid-ros-2-nav2) · [Cách hoạt động](#cách-hoạt-động) · [Dành cho lập trình viên](#dành-cho-lập-trình-viên)
 
 ---
 
@@ -68,13 +69,13 @@ Camera hãng khác thì ghi tên hãng sau `start.bat`:
 
 ### Chưa có camera
 
-Trên màn hình chính bấm **Dùng camera ảo**. Kéo ba thanh trượt để đổi vị trí thật của vật rồi so với số ứng dụng đo được. Mọi chức năng khác dùng như camera thật.
+Trên màn hình chính bấm **Chạy thử với camera ảo** hoặc **Chạy thử với lidar ảo**. Kéo ba thanh trượt để đổi vị trí thật của vật rồi so với số ứng dụng đo được. Mọi chức năng khác dùng như thiết bị thật.
 
 ### Các phần nối với nhau thế nào
 
-![Sơ đồ nối camera, Docker, trình duyệt và robot](knowledge/ung-dung/cach-noi.png)
+![Sơ đồ nối camera, lidar, Docker, trình duyệt và robot](knowledge/ung-dung/cach-noi.png)
 
-Docker trên Windows không đọc được camera cắm USB. Vì vậy trên Windows, cửa sổ `start.bat` đọc camera rồi chuyển hình vào Docker; trên Ubuntu thì Docker đọc thẳng camera.
+Docker trên Windows không đọc được camera cắm USB. Vì vậy trên Windows, cửa sổ `start.bat` đọc camera rồi chuyển hình vào Docker; trên Ubuntu thì Docker đọc thẳng camera. Lidar luôn đi qua [`lidar_bridge`](#dùng-lidar-thay-cho-camera), hệ điều hành nào cũng vậy.
 
 ### Việc hay cần
 
@@ -216,7 +217,7 @@ Vài điều cần biết khi nối:
 - Trong Docker, `127.0.0.1` là chính container. Chương trình nhận chạy ngay trên máy đó thì điền `host.docker.internal:5005`.
 - Cổng nối tiếp trên Windows chỉ dùng được khi chạy không qua Docker (`.\start.bat -NoDocker`).
 - Quá gần thì camera không còn thấy đủ mặt trước, nên đặt *Xe dừng cách mặt vật* từ 300 mm trở lên. Muốn vào sâu hơn, như đưa càng vào pallet, thì phải có odometry: xem [Tự lái vào vật](#tự-lái-vào-vật-pid-ros-2-nav2).
-- Camera không nằm giữa xe thì điền *Camera nằm trước tâm xe*, *Camera nằm bên trái tâm xe* trong **Cài đặt**, mọi số sẽ tính từ tâm xe.
+- Camera không nằm giữa xe thì điền *Nằm trước tâm xe*, *Nằm bên trái tâm xe* trong **Cài đặt**, mọi số sẽ tính từ tâm xe.
 - Ứng dụng không tránh vật cản. Xe phải có nút dừng khẩn và cảm biến an toàn riêng.
 
 ### Kiểm tra bằng thước trước khi cho xe chạy
@@ -227,11 +228,90 @@ Vài điều cần biết khi nối:
 
 ---
 
+## Dùng lidar thay cho camera
+
+Xe đã có sẵn lidar thì dùng luôn được. Khai báo vật, đọc góc, đặt mốc 0 và nối robot đều như trên, chỉ khác cách đưa dữ liệu vào. Xem thử trước khi nối: bấm **Chạy thử với lidar ảo** ở màn hình chính, hoặc chọn loại lidar ảo trong **Cài đặt**.
+
+![Màn hình đo bằng lidar 16 tia](knowledge/ung-dung/do-bang-lidar.png)
+
+Chưa mua gì thì nên chọn camera 3D: nhiều điểm hơn hẳn và rẻ hơn lidar 3D. [So sánh chi tiết](knowledge/XU_LY_LIDAR.md#camera-hay-lidar-lidar-loại-nào).
+
+### Gắn lidar
+
+![Cách gắn lidar 3D, Livox và lidar 2D](knowledge/lidar/08-gan-lidar.png)
+
+| Loại | Tên dùng khi chạy lệnh | Gắn thế nào | Nhận ra pallet khi cách |
+|---|---|---|---|
+| 3D quay 16 tia | `3d-16` | Ngang, cao 200 đến 400 mm | 1 đến 2 m |
+| 3D quay từ 32 tia | `3d-32` | Ngang, cao 200 đến 400 mm | 0,8 đến 3 m |
+| Livox Mid-360 | `livox` | Chúc xuống khoảng 20°, cao 200 đến 400 mm | 0,5 đến 3 m |
+| 2D, quét một mặt phẳng | `2d` | Thật ngang, tia trúng thân vật. Pallet EUR: cao 40 đến 100 mm | 0,5 đến 3 m |
+
+### Đưa dữ liệu vào ứng dụng
+
+Mỗi hãng lidar có một cách đọc riêng, nên ứng dụng nhận dữ liệu qua chương trình nhỏ `lidar_bridge`. Để ứng dụng chạy, rồi chọn một trong ba cách:
+
+**Lidar có driver ROS 2** (hầu hết các hãng). Chạy driver của hãng, mở thêm một cửa sổ lệnh có ROS 2 rồi chạy:
+
+```bash
+cd ros2_ws/src/camera3d_docking
+python3 -m camera3d_docking.tools.lidar_bridge --lidar 3d-16 --topic /velodyne_points
+```
+
+Tên topic xem bằng `ros2 topic list`. Thường là:
+
+| Lidar | Topic |
+|---|---|
+| Velodyne | `/velodyne_points` |
+| Ouster | `/ouster/points` |
+| Hesai | `/lidar_points` |
+| RoboSense | `/rslidar_points` |
+| Livox (đặt `xfer_format: 0` trong file launch của driver) | `/livox/lidar` |
+| Lidar 2D: RPLIDAR, SICK, Hokuyo | `/scan` |
+
+**Lidar có thư viện Python.** Gửi thẳng từ chương trình của bạn, không cần ROS:
+
+```python
+import time
+from camera3d_docking.core.lidar import LidarFrame
+from camera3d_docking.tools.lidar_bridge import Sender
+
+sender = Sender("http://127.0.0.1:8765", "3d-16", "Lidar của tôi")
+while True:
+    points = read_one_scan()        # hàm của bạn: mảng (N, 3), mét; x tới trước, y sang trái, z lên trên
+    sender.send(LidarFrame(points, time.monotonic()))
+```
+
+**File đã ghi** (`.pcd`, `.csv`, `.npz`), phát lại như lidar thật:
+
+```bash
+python -m camera3d_docking.tools.lidar_bridge --lidar 3d-16 --file "quet_*.pcd"
+```
+
+Ứng dụng nằm ở máy khác thì thêm `--url http://<IP của máy>:8765`, và mở ứng dụng với `BIND=0.0.0.0` ([cách đặt](#việc-hay-cần)).
+
+### Khai báo vị trí lidar
+
+- **Lidar 3D, Livox:** không phải nhập gì, ứng dụng tự tính độ cao và độ nghiêng từ mặt sàn.
+- **Lidar 2D** không thấy sàn. Vào **Cài đặt**, bỏ chọn *Tự tính độ cao và độ nghiêng từ mặt sàn*, rồi nhập *Độ cao* từ sàn tới tia quét.
+- **Lidar gắn xoay** so với hướng xe chạy: điền *Xoay sang trái* bao nhiêu độ, quay lưng về phía sau là 180. Lệch vài độ thì không cần điền, bước [đặt mốc 0](#bước-4-đặt-mốc-0) sẽ bù.
+
+### Khác với camera ở chỗ nào
+
+- Cho xe đứng yên một giây rồi hãy lấy số. Lidar thưa điểm nên ứng dụng gộp 10 vòng quét.
+- Mục *Quét bằng camera* không dùng được với lidar. Khai báo bằng kích thước hoặc file CAD.
+- Lidar 2D chỉ thấy vật ở một độ cao, nên không phân biệt được thùng thấp với tủ cao cùng bề rộng.
+- Lần nhận ra đầu tiên phải đứng ở quãng ghi trong bảng trên. Đã nhận ra rồi thì lại gần được.
+
+Cách xử lý dữ liệu lidar, độ chính xác từng loại và các chỗ dễ sai: [Từ vòng quét lidar tới góc lệch](knowledge/XU_LY_LIDAR.md).
+
+---
+
 ## Khi ứng dụng chưa nhận ra vật
 
 | Màn hình báo | Thường do | Cách xử lý |
 |---|---|---|
-| Chưa thấy camera | Dây, cổng USB, hoặc chương trình khác đang giữ camera | Cổng USB 3 và dây đi kèm máy; đóng RealSense Viewer; trên Windows để cửa sổ `start.bat` mở |
+| Chưa thấy camera hoặc lidar | Dây, cổng USB, hoặc chương trình khác đang giữ camera | Cổng USB 3 và dây đi kèm máy; đóng RealSense Viewer; trên Windows để cửa sổ `start.bat` mở. Với lidar: để `lidar_bridge` chạy |
 | Chưa thấy mặt sàn | Camera nhìn ngang, hoặc sàn bóng, sàn đen | Chúc camera xuống. Vẫn không được thì bỏ chọn *Tự tính độ cao* trong **Cài đặt** và nhập số đo |
 | Chưa thấy vật | Vật quá gần, quá xa, hoặc ngoài khung hình | Để vật cách 0,5 đến 3 m, thấy trọn mặt trước |
 | Thấy vật nhưng chưa khớp khai báo | Kích thước khai sai, vật bị che, có đồ đứng sát hai bên, hoặc đứng quá gần | Đo lại mặt trước; để trống 6 cm hai bên; lùi ra; hoặc quét bằng camera |
@@ -239,8 +319,10 @@ Vài điều cần biết khi nối:
 | Có hai vật giống nhau | Hai vật cùng loại trong hình, cách nhau không rõ vật nào | Xoay camera để chỉ còn một vật |
 | Hốc càng bị bịt | Trước mặt là thùng đặc, hoặc hốc pallet có đồ chắn | Đúng là pallet thì dọn hốc càng; là thùng thì khai lại loại *Thùng* |
 | Camera quá gần vật | Mặt trước đã ra khỏi khung hình | Lùi ra |
+| Chưa biết độ cao của lidar | Lidar 2D không thấy sàn | Bỏ chọn *Tự tính độ cao* trong **Cài đặt**, nhập độ cao từ sàn tới tia quét |
+| Tia quét không trúng vật | Lidar 2D gắn cao hơn hoặc thấp hơn vật | Gắn lại ở độ cao trúng thân vật |
 
-Góc nhảy lung tung hoặc hình nhiều lỗ đen: tránh nắng chiếu thẳng vào camera, tránh vật kính, inox bóng, vật màu đen. Vẫn chưa được thì vào **Cài đặt**, bấm **Tải vài giây hình cuối** và gửi file `.npz` kèm mô tả vào mục [Issues](https://github.com/duchoang206/Docking-using-camera-3D/issues); file đó đủ để người khác chạy lại đúng tình huống của bạn.
+Góc nhảy lung tung hoặc hình nhiều lỗ đen: tránh nắng chiếu thẳng vào camera, tránh vật kính, inox bóng, vật màu đen. Vẫn chưa được thì vào **Cài đặt**, bấm **Tải dữ liệu vài giây cuối** và gửi file `.npz` kèm mô tả vào mục [Issues](https://github.com/duchoang206/Docking-using-camera-3D/issues); file đó đủ để người khác chạy lại đúng tình huống của bạn.
 
 ---
 
@@ -275,12 +357,23 @@ Góc nhảy lung tung hoặc hình nhiều lỗ đen: tránh nắng chiếu th�
 
 Những lần không nhận được, ứng dụng báo lý do và không đưa ra số nào. Vật càng hẹp thì góc càng khó đo; vật rất rộng đứng gần thì hai mép ra khỏi hình nên lệch ngang kém đi.
 
-**Các phép thử khác:**
+**Bằng lidar.** Pallet EUR đứng một mình, cách 1,5 m, xoay tới 20°, xe đứng yên. Hai cột cuối là mức mà 95% số lần không vượt quá.
+
+| Lidar | Nhận ra | Góc | Lệch ngang | Khoảng cách |
+|---|---|---|---|---|
+| 3D 16 tia | 60/60 | 0,16° | 2 mm | 1 mm |
+| 3D 32 tia | 60/60 | 0,07° | 1 mm | 1 mm |
+| Livox | 60/60 | 0,15° | 2 mm | 4 mm |
+| 2D | 60/60 | 0,13° | 2 mm | 1 mm |
+
+Theo từng khoảng cách, khi có đồ xung quanh và với vật khác: [tài liệu lidar](knowledge/XU_LY_LIDAR.md#đo-được-chính-xác-tới-đâu).
+
+**Các phép thử khác, dùng camera:**
 
 - **Đưa nhầm vật:** khai báo pallet, kệ hoặc trạm sạc nhưng trước camera là thùng đặc, tường, góc tường, hai thùng đặt cạnh nhau hay một vật khác trong ba loại đó. 960 lần thử, không lần nào nhận nhầm.
 - **Đứng gần 0,7 đến 1,3 m,** khi đỉnh vật đã ra ngoài khung hình (bàn, kệ cao 2 m, hai loại xe đẩy, pallet): đúng 360/360 lần.
 - **Tự lái vào pallet có hàng, chồng hàng khác ở hai bên cách 5 cm:** 10/10 lần tới đích với mỗi luật lái, lúc dừng lệch ngang dưới 1 mm và góc dưới 0,3°. Xe trong mô phỏng có trễ và odometry trôi, nhưng bánh không trượt và sàn phẳng, nên xe thật sẽ kém hơn.
-- **Tốc độ:** 20 đến 40 ms mỗi khung trên laptop Intel i5-11400H, không dùng card đồ họa. Lần tìm đầu tiên mất khoảng 0,2 giây.
+- **Tốc độ:** 20 đến 40 ms mỗi khung trên laptop Intel i5-11400H, không dùng card đồ họa. Lần tìm đầu tiên mất 0,2 đến 0,5 giây.
 
 ---
 
@@ -290,6 +383,7 @@ Những lần không nhận được, ứng dụng báo lý do và không đưa 
 - Khoảng cách **0,5 đến 3 m**. Càng xa nhiễu càng lớn.
 - Phải thấy sàn, hoặc tự nhập độ cao và độ nghiêng của camera.
 - Vật phẳng (thùng, tủ) xác định lệch ngang nhờ mép trái và mép phải, nên đồ khác phải cách ít nhất 6 cm. Hai thùng giống nhau để sát nhau thì không phân biệt được.
+- Lúc bắt đầu, vật cần đo phải nằm trọn trong hình. Nếu nó ở ngay dưới chân camera mà phía sau có một vật giống hệt, ứng dụng sẽ đo vật phía sau. Nhìn đường viền trên ảnh để biết đang đo vật nào.
 - Pallet khai sai bề rộng tới 5 cm vẫn được nhận, lệch ngang sai tới 2 cm. Sai từ 10 cm thì bị từ chối.
 - Mảnh gỗ rộng 5 đến 10 cm nằm trong hốc càng **không** được phát hiện. Đừng dùng ứng dụng thay cho cảm biến an toàn.
 
@@ -306,11 +400,11 @@ cd ros2_ws/src/camera3d_docking
 python -m camera3d_docking.tools.live --camera realsense --template euro_pallet.npz --dock --udp 192.168.1.50:5005 --odom-udp 5006
 ```
 
-**Dùng ROS 2 Jazzy.** Nhận `PointCloud2` từ driver của bất kỳ camera nào:
+**Dùng ROS 2 Jazzy.** Nhận `PointCloud2` từ driver của bất kỳ camera hoặc lidar 3D nào, và `LaserScan` từ lidar 2D:
 
 ```
-Camera 3D ─PointCloud2─▶ pose_estimator ─detected_dock_pose─▶ Nav2 docking_server ─▶ cmd_vel
-                         (mẫu vật + ICP + Kalman)           └▶ docking_controller ─▶ cmd_vel
+Camera, lidar ─PointCloud2─▶ pose_estimator ─detected_dock_pose─▶ Nav2 docking_server ─▶ cmd_vel
+                             (mẫu vật + ICP + Kalman)           └▶ docking_controller ─▶ cmd_vel
 ```
 
 ```bash
@@ -318,6 +412,13 @@ source env.sh && cd ros2_ws && colcon build --symlink-install && source install/
 ros2 launch camera3d_docking docking.launch.py points_topic:=<topic cloud>        # không có Nav2
 ros2 launch camera3d_docking nav2_docking.launch.py points_topic:=<topic cloud>   # có Nav2
 ros2 service call /docking_controller/start std_srvs/srv/Trigger
+```
+
+Dùng lidar thì thêm loại lidar vào hai lệnh `launch` ở trên:
+
+```bash
+ros2 launch camera3d_docking docking.launch.py sensor:=3d-16 points_topic:=/velodyne_points
+ros2 launch camera3d_docking docking.launch.py sensor:=2d scan_topic:=/scan
 ```
 
 Làm theo thứ tự trong [hướng dẫn đưa lên robot thật](docs/HUONG_DAN_TRIEN_KHAI.md): gắn camera, hiệu chuẩn, đo độ chính xác, chỉnh điều khiển, nghiệm thu. Xem mô phỏng Gazebo bằng `ros2 launch camera3d_docking_sim sim.launch.py`.
@@ -335,7 +436,7 @@ Làm theo thứ tự trong [hướng dẫn đưa lên robot thật](docs/HUONG_D
 5. **Tinh chỉnh** bằng ICP tới sai số vài milimét.
 6. **Kiểm tra trước khi tin:** mặt trước có thật không, chỗ phải trống (hốc càng) có trống không, có rộng hơn khai báo không, có đứng trên sàn không, có hai chỗ khớp như nhau không. Không qua thì báo lý do thay vì đưa ra số sai.
 
-Công thức, chỗ dễ sai và cách kiểm tra từng bước: [Tám bài toán point cloud](knowledge/BAI_TOAN_POINT_CLOUD.md). Xem bằng hình: [knowledge](knowledge/README.md).
+Công thức, chỗ dễ sai và cách kiểm tra từng bước: [Tám bài toán point cloud](knowledge/BAI_TOAN_POINT_CLOUD.md). Với lidar có thêm việc khử méo, gộp vòng quét và hỏi từng tia: [Sáu bài toán lidar](knowledge/XU_LY_LIDAR.md). Xem bằng hình: [knowledge](knowledge/README.md).
 
 ---
 
@@ -345,27 +446,28 @@ Công thức, chỗ dễ sai và cách kiểm tra từng bước: [Tám bài to�
 ├── start.bat, start.ps1, start.sh    chạy ứng dụng trên Windows, Ubuntu
 ├── Dockerfile, compose*.yaml         đóng gói Docker
 ├── requirements.txt                  thư viện của ứng dụng (numpy, scipy, pyserial)
-├── knowledge/                        tám bài toán point cloud, mọi hình của dự án kèm ghi chú
+├── knowledge/                        các bài toán point cloud từ camera và lidar, mọi hình của dự án kèm ghi chú
 ├── docs/                             hướng dẫn ROS 2 và đưa lên robot thật
 ├── tools/                            cài ROS 2 Jazzy, ghim phần mềm lên taskbar
 └── ros2_ws/src/
     ├── camera3d_docking/camera3d_docking/
     │   ├── app/                      ứng dụng web: khai báo vật, đo, giao diện (chỉ dùng thư viện chuẩn)
-    │   ├── cameras/                  đọc RealSense, Orbbec, OAK-D, file ghi, camera ảo, hình gửi qua mạng
+    │   ├── cameras/                  đọc RealSense, Orbbec, OAK-D, file ghi, camera ảo, lidar ảo, dữ liệu gửi qua mạng
     │   ├── core/                     thuật toán, thuần numpy và scipy, không cần ROS
     │   ├── ros/                      node ROS 2
-    │   └── tools/                    live, calibrate_camera, make_template, benchmark, sim_docking, camera_bridge
+    │   └── tools/                    live, calibrate_camera, make_template, benchmark, sim_docking, camera_bridge, lidar_bridge
     └── camera3d_docking_sim/         mô phỏng Gazebo
 ```
 
 Chạy không cần Docker, với Python 3.12:
 
 ```bash
-pip install -r requirements.txt pyrealsense2 pytest
+pip install -r requirements.txt pyrealsense2 pytest pytest-xdist
 cd ros2_ws/src/camera3d_docking
-python -m camera3d_docking.app --open          # ứng dụng
-python -m pytest test                          # kiểm thử
-python -m camera3d_docking.tools.benchmark     # đo độ chính xác
+python -m camera3d_docking.app --open                       # ứng dụng
+python -m pytest -n 6 test                                  # kiểm thử, khoảng 6 phút với 6 tiến trình
+python -m camera3d_docking.tools.benchmark                  # đo độ chính xác với camera
+python -m camera3d_docking.tools.benchmark --lidar 3d-16    # với lidar
 ```
 
 Dùng bộ nhận dạng trong chương trình của bạn:
@@ -391,6 +493,7 @@ Camera chưa hỗ trợ: viết một lớp con của `DepthCamera` khoảng 20 
 |---|---|
 | [knowledge/](knowledge/README.md) | Mọi hình của dự án kèm ghi chú: thuật toán, giao diện, nhật ký các lần sửa |
 | [BAI_TOAN_POINT_CLOUD.md](knowledge/BAI_TOAN_POINT_CLOUD.md) | Tám bài toán từ ảnh độ sâu tới lệnh tốc độ, cách giải và chỗ dễ sai |
+| [XU_LY_LIDAR.md](knowledge/XU_LY_LIDAR.md) | Sáu bài toán khi dữ liệu đến từ lidar 3D hoặc 2D, độ chính xác từng loại lidar |
 | [HUONG_DAN_TRIEN_KHAI.md](docs/HUONG_DAN_TRIEN_KHAI.md) | Đưa lên robot thật với ROS 2, từng bước có tiêu chí nghiệm thu |
 | [huong-dan/index.html](docs/huong-dan/index.html) | Hướng dẫn ROS 2 và mô phỏng cho người mới (tải về, mở bằng trình duyệt) |
 | [Spec thiết kế](docs/superpowers/specs/2026-11-16-camera3d-docking-design.md) | Lý do từng lựa chọn, bài học từ các bài báo và dự án tham khảo |

@@ -2,6 +2,8 @@
 
 Tài liệu này giải thích cách dự án đi từ ảnh của camera 3D tới tọa độ cho PID và dẫn đường. Mỗi bài toán có bốn phần: đầu vào và đầu ra, cách giải, chỗ dễ sai, và cách tự kiểm tra. Muốn dùng ngay mà chưa cần hiểu thuật toán thì đọc [README](../README.md).
 
+Dữ liệu đến từ **lidar** thì đọc bài này trước, rồi đọc tiếp [sáu bài toán lidar](XU_LY_LIDAR.md) để biết phần nào phải làm khác.
+
 ![Tám bài toán nối nhau](bai-toan/01-ban-do-bai-toan.png)
 
 | # | Bài toán | Vào | Ra | Mã nguồn (`core/`) |
@@ -186,6 +188,8 @@ Luôn có một chỗ "khớp nhất", kể cả khi trước mặt không có v
 | Vật có đứng trên sàn không? | Kệ kho giả làm pallet lơ lửng 2 cm |
 | Xê dịch mẫu thì độ khớp có kém đi rõ không? | Tường phẳng, vật tròn |
 | Có vật nào **gần hơn** giải thích được cả các điểm này không? | Nhận hai chân sau xe đẩy thành hai chân trước |
+| Ngay trước mép trước có còn trong hình không? | Camera ở ngay trên pallet: chỗ mặt trên bị khung hình cắt ngang trông y như mép trước |
+| Dời vật đi một hàng chân thì có gì phản đối không? | Bật lên lúc xe đang nằm sẵn trong lòng xe đẩy, kệ, pallet ([cách hỏi](XU_LY_LIDAR.md#5-hỏi-từng-tia)) |
 | Có chỗ thứ hai khớp ngang ngửa không? | Hai vật giống nhau đứng cạnh nhau |
 
 ![Nhận nhầm hàng khối sau của pallet khi camera đã qua mặt trước](bai-toan/05-nhan-nham-hang-khoi-sau.png)
@@ -327,6 +331,9 @@ Nguyên nhân tìm được và cách sửa:
 | Thùng đặc được nhận là pallet | Không hỏi hốc càng có trống không | Kiểm tra chỗ phải trống |
 | Đi quá đích 0,53 m | Hàng khối sau giống hàng khối trước | Mặt trước ra khỏi hình thì không tìm lại |
 | Xe đẩy đứng gần bị báo xa hơn thật 85 cm | Mặt bàn ngoài khung hình bị tính là thiếu, hai chân sau được nhận thành chân trước | Không đòi thấy phần ngoài hình; từ chối nếu có vật gần hơn giải thích được |
+| Bật lên lúc xe nằm trong lòng xe đẩy thì báo xe đẩy còn ở phía trước 85 cm | Chân trước đã ở sau lưng camera, hai chân sau khớp vào mẫu rất đẹp | Dời thử vật đi một hàng chân: không điểm nào, tia nào phản đối thì từ chối. Thử 180 lần: trước sai 59, nay 0 |
+| Pallet ở ngay dưới camera bị báo xa hơn thật 25 đến 45 cm | Mép dưới khung hình cắt ngang mặt trên pallet, chỗ bị cắt trông y như mép trước | Ngay trước mép trước phải còn trong hình, không thì từ chối |
+| Đang bám thùng ở sát thì nhảy sang thùng y hệt ở phía sau | Hai mép thùng đang bám đã ra khỏi hình nên chỗ đúng bị loại vì chưa đủ để tính lệch ngang | Vật đang bám còn khớp thì giữ, đợi khung sau, không tìm lại |
 
 ---
 
@@ -334,6 +341,7 @@ Nguyên nhân tìm được và cách sửa:
 
 - Góc đo trong ±45°, khoảng cách 0,5 đến 3 m.
 - Vật tròn không có góc. Hai vật giống nhau áp sát thì không tách được.
+- Hai vật giống hệt đứng trước sau, vật gần đã lọt xuống dưới khung hình ngay từ lần nhìn đầu: chương trình báo vật phía sau, vì vật gần không còn đủ mặt trước để tính. Bắt đầu đo khi vật cần tìm còn nằm trọn trong hình thì không bị; vào gần rồi mới lọt khỏi hình thì chương trình vẫn bám đúng vật cũ.
 - Mảnh gỗ rộng 5 đến 10 cm nằm trong hốc càng không bị phát hiện, vì mép vật nhòe của camera stereo trông giống như vậy.
 - Hình bị nhòe mép từ 3 điểm ảnh trở lên thì nhiều pallet trống bị từ chối. Đây là lựa chọn: từ chối nhầm còn hơn nhận nhầm.
 - Pallet chở hàng cần camera **thấp**, từ 0,3 m trở xuống. Camera cao 0,5 m thì 5/12 lần bị từ chối, cao 0,8 m thì 12/12, vì hàng che mất hốc càng.

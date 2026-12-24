@@ -34,25 +34,32 @@ def arrow(ax, a, b, color=INK, style="-|>", lw=1.6):
 
 
 def wiring():
-    """Các phần nối với nhau thế nào trên Windows và trên Ubuntu."""
-    fig, ax = canvas(12, 4.5, (0, 12), (0, 4.5))
+    """Các phần nối với nhau thế nào: camera trên Windows, camera trên Ubuntu, và lidar."""
+    fig, ax = canvas(12, 6.1, (0, 12), (-1.9, 4.2))
 
     def box(x, y, w, h, title, text, fill=WASH, ink=INK):
         ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0,rounding_size=0.08", facecolor=fill, edgecolor="none"))
         ax.text(x + w / 2, y + h - 0.27, title, ha="center", va="center", weight="bold", size=11, color=ink)
         ax.text(x + w / 2, y + (h - 0.42) / 2, text, ha="center", va="center", size=9.8, linespacing=1.4, color=ink)
 
-    for y, name in ((2.6, "Windows"), (0.35, "Ubuntu")):
+    for y, name, device, kinds in ((2.6, "Windows", "Camera 3D", "RealSense,\nOrbbec, OAK-D"),
+                                   (0.45, "Ubuntu", "Camera 3D", "RealSense,\nOrbbec, OAK-D"),
+                                   (-1.7, "Lidar", "Lidar", "quay 16, 32 tia,\nLivox, 2D")):
         ax.text(0.0, y + 0.65, name, weight="bold", size=12.5, va="center")
-        box(1.35, y, 1.55, 1.3, "Camera 3D", "RealSense,\nOrbbec, OAK-D")
-        ax.text(3.2, y + 0.82, "USB", ha="center", size=9.5, color=SOFT)
+        box(1.35, y, 1.55, 1.3, device, kinds)
+        if device != "Lidar":
+            ax.text(3.2, y + 0.82, "USB", ha="center", size=9.5, color=SOFT)
     box(3.5, 2.6, 2.1, 1.3, "Cửa sổ start.bat", "đọc camera,\ngửi hình vào Docker", TINT)
     arrow(ax, (2.95, 3.25), (3.45, 3.25))
     arrow(ax, (5.65, 3.25), (6.15, 3.25))
     box(6.2, 2.6, 2.7, 1.3, "Docker", "nhận dạng vật,\ngiao diện web cổng 8765", BLUE, "white")
-    arrow(ax, (2.95, 1.0), (3.45, 1.0))
-    box(3.5, 0.35, 5.4, 1.3, "Docker", "đọc thẳng camera, nhận dạng vật,\ngiao diện web cổng 8765", BLUE, "white")
-    for y in (2.6, 0.35):
+    arrow(ax, (2.95, 1.1), (3.45, 1.1))
+    box(3.5, 0.45, 5.4, 1.3, "Docker", "đọc thẳng camera, nhận dạng vật,\ngiao diện web cổng 8765", BLUE, "white")
+    arrow(ax, (2.95, -1.05), (3.45, -1.05))
+    box(3.5, -1.7, 2.1, 1.3, "lidar_bridge", "nhận từ driver ROS 2,\nfile, hoặc Python", TINT)
+    arrow(ax, (5.65, -1.05), (6.15, -1.05))
+    box(6.2, -1.7, 2.7, 1.3, "Docker", "nhận dạng vật,\ngiao diện web cổng 8765", BLUE, "white")
+    for y in (2.6, 0.45, -1.7):
         for dy, title in ((0.98, "Trình duyệt: góc lệch"), (0.32, "Robot: UDP, HTTP")):
             arrow(ax, (8.95, y + dy), (9.4, y + dy))
             ax.text(9.5, y + dy, title, va="center", size=10.8)

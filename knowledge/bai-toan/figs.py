@@ -21,6 +21,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.patches import Arc, FancyArrowPatch, FancyBboxPatch, Polygon  # noqa: E402
+from matplotlib.ticker import ScalarFormatter  # noqa: E402
 
 from camera3d_docking.cameras import open_camera  # noqa: E402
 from camera3d_docking.core import geometry as g  # noqa: E402
@@ -42,7 +43,17 @@ plt.rcParams.update({
 TPL = Template.load(resolve_template("euro_pallet.npz"))
 
 
+class Comma(ScalarFormatter):
+    """Số trên trục viết kiểu Việt: 0,5 thay vì 0.5."""
+
+    def __call__(self, x, pos=None):
+        return super().__call__(x, pos).replace(".", ",")
+
+
 def save(fig, name):
+    for axis in (a for ax in fig.axes for a in (ax.xaxis, ax.yaxis, getattr(ax, "zaxis", None)) if a is not None):
+        if type(axis.get_major_formatter()) is ScalarFormatter:
+            axis.set_major_formatter(Comma())
     fig.savefig(HERE / name, facecolor="white", bbox_inches="tight", pad_inches=0.15)
     plt.close(fig)
     print("đã vẽ", name)
@@ -213,13 +224,13 @@ def fig4():
     for L in runs["pid"]:
         ax.plot(L[0, 1], L[0, 2], "o", ms=8, color=INK, mec="white", mew=1.5, zorder=5)
     ax.axvline(1.45 - 0.5, color=SOFT, lw=1.5, ls=(0, (6, 4)), zorder=1)
-    ax.text(1.45 - 0.52, -0.62, "còn 0.5 m", ha="right", va="center", size=9.3, color=SOFT)
+    ax.text(1.45 - 0.52, -0.62, "còn 0,5 m", ha="right", va="center", size=9.3, color=SOFT)
     ax.text(2.13, 0.19, "pallet", ha="center", va="center", size=9.8)
     ax.set(xlim=(-0.1, 2.35), ylim=(-0.72, 0.72), xlabel="x (m)", ylabel="y (m)")
     ax.set_title("Đường robot đi, nhìn từ trên (chấm đen: xuất phát)")
     ax.legend(loc="upper right", fontsize=9, facecolor="white", frameon=True, edgecolor="none", framealpha=0.9)
     bx.axvline(0.5, color=SOFT, lw=1.5, ls=(0, (6, 4)), zorder=1)
-    bx.text(0.48, 30.5, "còn 0.5 m: càng\nbắt đầu vào\nhốc pallet", va="top", size=9.3, color=SOFT)
+    bx.text(0.48, 30.5, "còn 0,5 m: càng\nbắt đầu vào\nhốc pallet", va="top", size=9.3, color=SOFT)
     bx.set(xlim=(1.45, 0.0), ylim=(-32, 32), xlabel="quãng còn lại tới đích (m)", ylabel="độ")
     bx.set_title("Lệch góc so với đường vào")
     for law, name, _ in laws:
@@ -258,7 +269,7 @@ def fig5():
     ax.plot(x + 0.25, 0, "o", ms=9, color=INK, mec="white", mew=1.5, zorder=5)
     ax.text(x + 0.285, 0.0, "camera", ha="left", va="center", size=9.5)
     for fx, text, color in ((front, "mặt trước thật", AQUA),
-                            (front + 0.5275, "chỗ bị nhận nhầm\n(xa hơn 0.53 m)", ORANGE)):
+                            (front + 0.5275, "chỗ bị nhận nhầm\n(xa hơn 0,53 m)", ORANGE)):
         ax.plot([fx, fx], [-0.46, 0.46], color=color, lw=2.5, zorder=4)
         ax.text(fx, 0.50, text, ha="center", va="bottom", size=9.5)
     ax.set_aspect("equal")

@@ -3,6 +3,7 @@
 Tài liệu này là **Phần B** của [kế hoạch](superpowers/plans/2026-11-16-camera3d-docking.md), viết ở dạng checklist.
 
 - Làm **lần lượt từ B1 đến B10**.
+- Dùng lidar thay cho camera 3D thì vẫn mười bước đó, xem thêm [những chỗ khác](#dùng-lidar-thay-cho-camera-3d) trước khi bắt đầu.
 - Mỗi bước có **tiêu chí nghiệm thu**. Chưa đạt thì không chuyển sang bước sau.
 - Thiết kế và lý do kỹ thuật nằm trong [spec](superpowers/specs/2026-11-16-camera3d-docking-design.md).
 
@@ -272,6 +273,54 @@ Chạy `ros2 run camera3d_docking benchmark` trên robot, rồi chỉnh theo th�
 
 ---
 
+## Dùng lidar thay cho camera 3D
+
+Lý do kỹ thuật và số đo: [Từ vòng quét lidar tới góc lệch](../knowledge/XU_LY_LIDAR.md).
+
+**B1. Gắn.** Lidar 3D quay cả vòng: nằm ngang, cao 0.2–0.4 m. Livox: chúc xuống khoảng 20°. Lidar 2D: thật ngang (dưới 1°), tia trúng thân vật; với pallet EUR là cao 40–100 mm. Bộ nhận dạng tìm vật ở phía +x của `base_frame`. Lidar 3D nhìn cả vòng nên gắn xoay hướng nào cũng được, miễn TF đúng.
+
+**B3. Driver.** Chạy driver của hãng, rồi kiểm tra ba điều:
+
+- `ros2 topic list` có topic điểm (`PointCloud2`) hoặc topic `/scan` (`LaserScan`). Driver Livox phải đặt `xfer_format: 0`.
+- `ros2 topic echo <topic> --field fields --once` có một trong các trường `time`, `t`, `timestamp`. Thiếu trường này thì xe phải chạy chậm, vì không khử méo được.
+- Giờ trong `header.stamp` cùng đồng hồ với odometry. Lidar tự giữ giờ riêng thì bật đồng bộ PTP, hoặc đặt cho driver dùng giờ của máy tính.
+
+**B4. Hiệu chuẩn.** Đặt pallet trống cách robot 1.2–2 m, đo hai góc trước như với camera, xe đứng yên:
+
+```bash
+ros2 run camera3d_docking cloud_saver --ros-args -r points:=/velodyne_points -p count:=50 -p base_frame:=velodyne
+```
+
+```bash
+ros2 run camera3d_docking calibrate_camera --lidar 3d-16 --file "cloud_*.pcd" --corners 1.500 0.400 1.500 -0.400 -o mount.json
+```
+
+Công cụ in sẵn lệnh phát TF tĩnh từ `base_link` tới frame của lidar. Với lidar 2D, lấy dữ liệu bằng nút **Tải dữ liệu vài giây cuối** của [ứng dụng](../README.md#dùng-lidar-thay-cho-camera), và thêm độ cao tia quét:
+
+```bash
+ros2 run camera3d_docking calibrate_camera --lidar 2d --file ghi-lidar.npz --height 0.06 --corners 1.500 0.400 1.500 -0.400 -o mount.json
+```
+
+**B5. Template.** Dùng cách A (mô hình tham số) hoặc file CAD. Đám mây của lidar quá thưa để quét thành template.
+
+**B6 đến B9.** Thêm loại lidar vào mọi lệnh `launch`:
+
+```bash
+ros2 launch camera3d_docking estimator.launch.py sensor:=3d-16 points_topic:=/velodyne_points
+```
+
+```bash
+ros2 launch camera3d_docking nav2_docking.launch.py sensor:=2d scan_topic:=/scan
+```
+
+- `sensor` nhận `3d-16`, `3d-32` (từ 32 tia trở lên), `livox`, `2d`.
+- Phải có TF `odom → base_link` dày, từ 20 Hz trở lên: mỗi vòng quét được khử méo và gộp với chín vòng trước theo đường xe đi.
+- Khi đo độ chính xác ở B6, so khoảng cách với thước ở nhiều cự ly. Lệch đều một đoạn là sai số cố định của lidar, bù bằng cách sửa `x` của TF tĩnh.
+
+**B10. Máy yếu.** Giảm `lidar.scans` (10 → 5) trong `config/estimator.yaml`: mỗi vòng quét tính nhanh hơn, đổi lại góc kém ổn định hơn.
+
+---
+
 ## Xử lý sự cố
 
 Các trạng thái dưới đây đọc từ topic `/pose_estimator/status`.
@@ -283,6 +332,7 @@ Các trạng thái dưới đây đọc từ topic `/pose_estimator/status`.
 | `LOW_QUALITY` (coverage thấp) | Template khác vật thật, camera nhiễu, sai ngoại tham số | Quét template thật (B5 cách B), hiệu chuẩn lại (B4), `min_points_per_voxel: 2` |
 | `LOW_QUALITY` (vật rộng hơn mẫu) | Sai template, hoặc có đồ áp sát hai bên | Đo lại bề rộng, dọn trống hai bên |
 | `LOW_QUALITY` (đứng quá gần) | Phần trên của vật ở ngoài khung hình, chỉ còn thấy chân sau | Lùi ra, hoặc gắn camera cao hơn |
+| `LOW_QUALITY` (chưa biết là chân trước hay chân sau) | Bật lên khi robot đã ở sát hoặc nằm trong lòng vật | Đưa robot ra trước vật, cách 1 đến 2 m, rồi tìm lại |
 | `BLOCKED` | Chỗ phải trống lại có vật: thùng đặc, hoặc đồ nằm trong hốc càng | Dọn hốc càng. Kệ có hàng nằm giữa hai cột: `quality.max_blocked: 1.1` |
 | `DEGENERATE` | Mặt vật phẳng, thiếu đặc trưng ngang | Làm dock chữ V, thêm vật mốc; hoặc chấp nhận rủi ro bằng cách hạ `icp.min_observability` |
 | `AMBIGUOUS` | Hai vật giống nhau trong ROI (pallet xếp cạnh nhau) | Thu hẹp `roi`, bật `use_expected_pose` |
