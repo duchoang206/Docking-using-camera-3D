@@ -19,6 +19,7 @@ function route() {
   if (page === "vat") openEditor(key || "");
   if (page === "caidat") openSettings();
   if (page === "do") fillObjects();
+  if (state) show(state);                                    // máy đo đang bận dựng vật thì phải chờ mới có trạng thái mới
 }
 
 async function fillObjects() {
@@ -72,7 +73,7 @@ function showNumbers(now) {
   $("lateral-hint").textContent = Math.abs(y) < 5 ? "đúng tâm vật" : y > 0 ? "xe cần dịch sang phải" : "xe cần dịch sang trái";
 }
 
-// ---- ảnh camera: hình và viền của cùng một khung được vẽ cùng lúc
+// ---- hình từ camera hoặc lidar: hình và viền của cùng một khung được vẽ cùng lúc
 let fetching = false;
 async function showPicture() {
   if (fetching || document.hidden || page === "caidat" || (page === "vat" && $("scan").hidden) || !state.camera.ok) return;
@@ -117,9 +118,12 @@ function show(s) {
   state = s;
   const cam = s.camera, link = $("link");
   link.className = "link " + (cam.ok ? "good" : "bad");
-  link.lastElementChild.textContent = cam.ok ? `${cam.name}, ${number(cam.fps)} hình mỗi giây` : s.title;
+  link.lastElementChild.textContent = cam.ok ? `${cam.name}, ${number(cam.fps)} ${cam.lidar ? "vòng quét" : "hình"} mỗi giây` : s.title;
   if (page === "caidat") showSettingsState(s);
-  if (page === "vat") $("scan-note").textContent = cam.ok ? "Vạch cam phải đi qua vật." : s.title;
+  if (page === "vat") {
+    $("scan-note").textContent = !cam.ok ? s.title : cam.lidar ? "Quét vật cần camera 3D. Dùng lidar thì khai báo bằng kích thước hoặc bản vẽ CAD."
+      : "Vạch cam phải đi qua vật.";
+  }
   if (page === "do") {
     showNumbers(performance.now());
     if (s.object && s.object.id !== before && $("object").value !== s.object.id) fillObjects();
@@ -127,10 +131,15 @@ function show(s) {
     $("empty-title").textContent = s.title;
     $("empty-text").textContent = s.message;
     $("empty-detail").textContent = s.detail;
-    $("use-demo").hidden = s.status !== "NO_CAMERA";
-    $("view-info").textContent = cam.ok ? `${cam.size[0]} × ${cam.size[1]}, ${number(s.ms)} ms mỗi khung` : "";
+    $("tries").hidden = s.status !== "NO_CAMERA";
+    $("view-what").textContent = cam.lidar ? "Điểm lidar nhìn từ phía sau xe: càng gần càng sáng" : "Ảnh độ sâu: càng gần càng sáng";
+    $("view-info").textContent = !cam.ok ? "" : cam.lidar ? `${number(cam.points)} điểm, ${number(s.ms)} ms mỗi vòng`
+      : `${cam.size[0]} × ${cam.size[1]}, ${number(s.ms)} ms mỗi khung`;
+    $("distance-hint").textContent = `từ ${cam.lidar ? "lidar" : "camera"} tới mặt trước vật`;
     $("demo").hidden = !cam.demo;
+    $("demo-title").textContent = cam.name;
     if (cam.demo && !wasOk) fillDemo();
+    for (const [key, set] of Object.entries(cam.demo ? sliders : {})) set(cam.demo[key]);
     $("zero").textContent = s.mount.zeroed ? "Đặt lại mốc 0 ở đây" : "Đặt chỗ này làm mốc 0";
     $("zero").disabled = !s.pose;
     if (s.link_error) notice(s.link_error); else if ($("notice").textContent.includes("robot")) notice("");
@@ -139,7 +148,8 @@ function show(s) {
   showPicture();
 }
 
-// ---- camera ảo
+// ---- camera ảo, lidar ảo
+const sliders = {};                                          // tên -> hàm đặt số, để theo kịp khi máy khác kéo
 async function fillDemo() {
   const { values, fields } = await api("GET", "settings");
   $("sliders").replaceChildren(...fields.demo.map((f) => {
@@ -147,6 +157,7 @@ async function fillDemo() {
     const input = el("input", { type: "range", min: f.lo, max: f.hi, step: f.unit === "°" ? 0.5 : 10, value: values.demo[f.key] });
     const write = () => { out.textContent = `${number(+input.value, f.unit === "°" ? 1 : 0)} ${f.unit}`; };
     write();
+    sliders[f.key] = (v) => { if (document.activeElement !== input) { input.value = v; write(); } };
     input.addEventListener("input", () => {
       write();
       api("POST", "settings", { section: "demo", values: { [f.key]: +input.value } }).catch((ex) => notice(ex.message));
@@ -157,6 +168,7 @@ async function fillDemo() {
 
 const camera = (kind) => api("POST", "settings", { section: "camera", values: { kind } }).catch((ex) => notice(ex.message));
 $("use-demo").addEventListener("click", () => camera("synthetic"));
+$("use-lidar").addEventListener("click", () => camera("lidar-3d-16"));
 $("stop-demo").addEventListener("click", () => camera("auto"));
 $("zero").addEventListener("click", () => api("POST", "zero", {}).then(() => notice(""), (ex) => notice(ex.message)));
 $("object").addEventListener("change", (e) => api("POST", "select", { id: e.target.value }).then(() => notice(""), (ex) => { notice(ex.message); fillObjects(); }));

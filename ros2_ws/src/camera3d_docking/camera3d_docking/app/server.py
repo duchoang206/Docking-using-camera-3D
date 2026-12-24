@@ -6,6 +6,8 @@ GET  /api/pose              góc và tọa độ cho robot tự hỏi
 GET  /api/picture.png       ảnh độ sâu của khung mới nhất
 POST /api/camera/hello      chương trình chuyển hình giới thiệu camera, rồi gửi từng khung:
 POST /api/camera/frame      uint16 little-endian, mét = giá trị × scale
+POST /api/lidar/sweep       một vòng quét: kind (3d-16, 3d-32, livox, 2d), name, age (giây), columns; thân là float32
+                            little-endian, mỗi điểm 3 số x, y, z (mét) hoặc 4 số, số cuối là giờ đo điểm đó (giây)
 """
 from __future__ import annotations
 
@@ -13,6 +15,8 @@ import ipaddress
 import json
 import os
 import re
+import socket
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
@@ -135,6 +139,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._reply(status, json.dumps({"error": message}, ensure_ascii=False).encode(), "application/json",
                         {"Connection": "close"})
+            # Đóng ngay lúc bên kia còn đang gửi thì hệ điều hành hủy luôn câu trả lời: đọc bỏ phần còn lại đã.
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(1.0)
+            end = time.monotonic() + 5.0
+            while self.connection.recv(1 << 16) and time.monotonic() < end:
+                pass
         except OSError:
             pass
 
@@ -172,8 +182,8 @@ class Handler(BaseHTTPRequestHandler):
         return data, "image/png"
 
     def _recording(self, **_):
-        return (self.engine.recording(), "application/octet-stream",
-                {"Content-Disposition": 'attachment; filename="ghi-camera.npz"'})
+        data, name = self.engine.recording(), "ghi-lidar.npz" if self.engine.lidar else "ghi-camera.npz"
+        return data, "application/octet-stream", {"Content-Disposition": f'attachment; filename="{name}"'}
 
     def _objects(self, **_):
         specs = self.engine.store.all()
@@ -256,6 +266,24 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(409, "Chưa biết camera này, gửi lại /api/camera/hello")
         return {}
 
+    def _sweep(self, body, query, **_):
+        n = query.get("columns", "3")
+        if n not in ("3", "4"):
+            raise HttpError(400, "Số cột (columns) phải là 3: x, y, z hoặc 4: x, y, z, giờ đo")
+        if not body or len(body) % (4 * int(n)):
+            raise HttpError(400, "Số byte không chia hết cho số điểm: mỗi số là float32")
+        rows = np.frombuffer(body, "<f4").reshape(-1, int(n))
+        try:
+            age = float(query.get("age", 0))
+        except ValueError:
+            raise HttpError(400, "age phải là số giây") from None
+        try:
+            self.engine.remote.push_sweep(query.get("kind", ""), rows[:, :3], rows[:, 3] if n == "4" else None, age,
+                                          query.get("name", "lidar")[:80])
+        except ValueError as ex:
+            raise HttpError(400, str(ex)) from None
+        return {}
+
 
 def _json(body: bytes) -> dict:
     try:
@@ -294,7 +322,7 @@ ROUTES = [
     ("POST", "/api/select", Handler._select), ("POST", "/api/zero", Handler._zero),
     ("POST", "/api/scan", Handler._scan), ("GET", "/api/settings", Handler._settings),
     ("POST", "/api/settings", Handler._change), ("POST", "/api/camera/hello", Handler._hello),
-    ("POST", "/api/camera/frame", Handler._frame),
+    ("POST", "/api/camera/frame", Handler._frame), ("POST", "/api/lidar/sweep", Handler._sweep),
 ]
 
 

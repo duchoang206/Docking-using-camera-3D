@@ -42,6 +42,7 @@ setup(
             "sim_docking = camera3d_docking.tools.sim_docking:main",
             "app = camera3d_docking.app.__main__:main",
             "camera_bridge = camera3d_docking.tools.camera_bridge:main",
+            "lidar_bridge = camera3d_docking.tools.lidar_bridge:main",
         ],
     },
 )

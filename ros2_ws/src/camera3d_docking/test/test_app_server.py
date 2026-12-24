@@ -16,7 +16,9 @@ import pytest
 
 from camera3d_docking.app.engine import Engine
 from camera3d_docking.app.server import STATIC, make_server
+from camera3d_docking.cameras.lidar import SyntheticLidar
 from camera3d_docking.cameras.virtual import SyntheticCamera
+from camera3d_docking.core.calibration import Mount
 
 
 @pytest.fixture
@@ -179,7 +181,10 @@ def test_recording_download(app):
     assert app.raw("GET", "/api/recording.npz")[0] == 400                  # chưa có khung nào
     app.engine.step()
     status, headers, data = app.raw("GET", "/api/recording.npz")
-    assert status == 200 and data[:2] == b"PK" and "attachment" in headers["Content-Disposition"]
+    assert status == 200 and data[:2] == b"PK" and headers["Content-Disposition"] == 'attachment; filename="ghi-camera.npz"'
+    app("POST", "/api/settings", {"section": "camera", "values": {"kind": "lidar-2d"}})
+    app.engine.step()                                                      # mở lại thì cần --lidar: tên file nói rõ
+    assert "ghi-lidar.npz" in app.raw("GET", "/api/recording.npz")[1]["Content-Disposition"]
 
 
 def test_frames_from_another_program(app):
@@ -205,6 +210,29 @@ def test_frames_from_another_program(app):
     assert app.raw("POST", "/api/camera/hello?key=x&width=99999&height=99999&name=x", b"1", octet)[0] == 400
 
 
+def test_lidar_sweeps_from_another_program(app):
+    """Mỗi vòng quét một yêu cầu, tự ghi đủ loại và tên lidar nên chương trình gửi viết bằng ngôn ngữ nào cũng ngắn."""
+    app.engine.step()
+    app.engine.update("camera", {"kind": "remote"})
+    app.engine.open_camera = None
+    lidar = SyntheticLidar("3d-32", 1.5, 0.0, -10.0, mount=Mount(0.0, 0.0, 0.3, 0.0, 0.0, 0.0))
+    octet, q = {"Content-Type": "application/octet-stream"}, "/api/lidar/sweep?kind=3d-32&name=VLP-32C&age=0.02"
+    for _ in range(4):
+        f = lidar.read()
+        rows = np.c_[f.points, f.times].astype("<f4")
+        assert app.raw("POST", q + "&columns=4", rows.tobytes(), octet)[0] == 200
+        app.engine.step()
+    s = app("GET", "/api/state")[1]
+    assert s["camera"]["name"] == "VLP-32C" and s["camera"]["points"] == len(rows)
+    assert s["pose"]["angle_deg"] == pytest.approx(-10, abs=0.5)
+    assert app.raw("POST", q, rows[:, :3].tobytes(), octet)[0] == 200       # không biết giờ từng điểm: chỉ gửi x, y, z
+    xyz = rows[:, :3].tobytes()
+    for bad, body, word in ((q, xyz[:-2], "điểm"), (q + "&columns=5", xyz, "cột"), (q.replace("3d-32", "vlp"), xyz, "3d-16"),
+                            (q.replace("0.02", "abc"), xyz, "age")):
+        status, _, out = app.raw("POST", bad, body, octet)
+        assert status == 400 and word in json.loads(out)["error"], bad
+
+
 def test_other_web_sites_cannot_use_the_app(app):
     """Trang web lạ mở cùng trình duyệt không được đọc camera hay đổi cài đặt."""
     good = {"Content-Type": "application/json"}
@@ -227,6 +255,18 @@ def test_too_large_uploads_are_refused(app):
     c.endheaders()
     assert c.getresponse().status == 413
     c.close()
+
+
+def test_a_refusal_arrives_even_when_the_data_is_still_on_its_way(app):
+    """Từ chối rồi đóng ngay lúc bên kia còn đang gửi thì Windows hủy luôn câu trả lời: người dùng chỉ thấy mất kết nối."""
+    for path, size, status in (("/api/settings", 200_000, b"415"), ("/api/objects", 2_000_000, b"415")):
+        with socket.create_connection(("127.0.0.1", app.port), timeout=10) as c:
+            c.sendall(f"POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\n"
+                      f"Content-Length: {size}\r\n\r\n".encode())
+            time.sleep(0.1)                                               # máy chủ có thể đã trả lời xong
+            for _ in range(0, size, 50_000):
+                c.sendall(b"x" * 50_000)
+            assert c.recv(100).split()[1] == status
 
 
 def test_the_measuring_loop_survives_a_browser_that_leaves(app):

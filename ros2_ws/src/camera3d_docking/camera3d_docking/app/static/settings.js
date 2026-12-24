@@ -13,7 +13,9 @@ export async function openSettings() {
       row.input.addEventListener("change", async () => {
         try {
           const saved = await api("POST", "settings", { section, values: { [f.key]: row.read() } });
-          if (f.type !== "bool" && f.type !== "choice") row.input.value = saved.values[f.key];
+          for (const r of f.key === "auto" ? rows : [row]) {     // bỏ tự tính: các ô kia nhận số đang dùng
+            if (r.spec.type !== "bool" && r.spec.type !== "choice") r.input.value = saved.values[r.spec.key];
+          }
           note.className = "state"; note.textContent = "Đã lưu";
           row.input.removeAttribute("aria-invalid");
           setTimeout(() => { note.textContent = ""; }, 2000);
@@ -38,8 +40,8 @@ function lock(rows) {                                        // tự tính từ 
 let last = 0;
 export async function showSettingsState(s) {
   const m = s.mount;
-  $("mount-now").textContent = m.height_mm === undefined ? "Chưa đo được vị trí camera."
-    : `Đang dùng: camera cao ${number(m.height_mm)} mm, chúc xuống ${number(m.pitch_deg, 1)}°, nghiêng bên ${number(m.roll_deg, 1)}°` + (m.auto ? " (tự tính từ mặt sàn)." : ".");
+  $("mount-now").textContent = m.height_mm === undefined ? "Chưa đo được vị trí lắp."
+    : `Đang dùng: cao ${number(m.height_mm)} mm, chúc xuống ${number(m.pitch_deg, 1)}°, nghiêng bên ${number(m.roll_deg, 1)}°` + (m.auto ? " (tự tính từ mặt sàn)." : ".");
   $("clear-zero").disabled = !m.zeroed;
   if (performance.now() - last < 500) return;
   last = performance.now();

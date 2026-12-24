@@ -36,30 +36,23 @@ def pack(depth: np.ndarray) -> bytes:
     return np.where(z < 65536, z, 0).astype("<u2").tobytes()
 
 
-class Sender:
-    """Gửi khung hình qua một kết nối giữ sẵn. Ứng dụng khởi động lại thì tự giới thiệu lại camera."""
+def age_of(frame) -> float:
+    """Khung hình hoặc vòng quét được đo cách đây bao nhiêu giây; giờ vô lý thì coi như vừa đo xong."""
+    age = time.monotonic() - frame.stamp
+    return round(age, 4) if 0 <= age < 1 else 0
 
-    def __init__(self, url: str, name: str):
+
+class Link:
+    """Một kết nối giữ sẵn tới ứng dụng."""
+
+    def __init__(self, url: str):
         u = urlsplit(url if "//" in url else "//" + url)
         self.http = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=5)
-        self.name, self.rays, self.key = name, None, ""
 
-    def send(self, frame) -> None:
-        """Ném OSError khi chưa nối được, CameraError khi ứng dụng từ chối hình."""
-        if frame.rays is not self.rays:             # nội tham số đổi thì mã camera đổi theo
-            self.rays, self.key = frame.rays, f"{zlib.crc32(np.ascontiguousarray(frame.rays)):08x}"
-        h, w = frame.depth.shape
-        who = {"key": self.key, "width": w, "height": h}
-        age = time.monotonic() - frame.stamp
-        shot = ("frame", {**who, "scale": SCALE, "age": round(age, 4) if 0 <= age < 1 else 0}, pack(frame.depth))
-        if self._post(*shot) == 409:
-            self._post("hello", {**who, "name": self.name}, self.rays.astype("<f4").tobytes())
-            self._post(*shot)
-
-    def _post(self, what: str, query: dict, body: bytes) -> int:
+    def post(self, path: str, query: dict, body: bytes) -> int:
+        """Ném ConnectionError khi chưa nối được, CameraError khi ứng dụng từ chối dữ liệu."""
         try:
-            self.http.request("POST", f"/api/camera/{what}?{urlencode(query)}", body,
-                              {"Content-Type": "application/octet-stream"})
+            self.http.request("POST", f"/api/{path}?{urlencode(query)}", body, {"Content-Type": "application/octet-stream"})
             r = self.http.getresponse()
             data = r.read()
         except (OSError, http.client.HTTPException) as ex:
@@ -70,13 +63,33 @@ class Sender:
                 reason = json.loads(data)["error"]
             except (ValueError, KeyError, TypeError):
                 reason = f"mã {r.status}"
-            raise CameraError(f"Ứng dụng không nhận hình: {reason}")
+            raise CameraError(f"Ứng dụng không nhận dữ liệu: {reason}")
         return r.status
 
 
+class Sender(Link):
+    """Gửi khung hình của camera. Ứng dụng khởi động lại thì tự giới thiệu lại camera."""
+
+    def __init__(self, url: str, name: str):
+        super().__init__(url)
+        self.name, self.rays, self.key = name, None, ""
+
+    def send(self, frame) -> None:
+        if frame.rays is not self.rays:             # nội tham số đổi thì mã camera đổi theo
+            self.rays, self.key = frame.rays, f"{zlib.crc32(np.ascontiguousarray(frame.rays)):08x}"
+        h, w = frame.depth.shape
+        who = {"key": self.key, "width": w, "height": h}
+        shot = ("camera/frame", {**who, "scale": SCALE, "age": age_of(frame)}, pack(frame.depth))
+        if self.post(*shot) == 409:
+            self.post("camera/hello", {**who, "name": self.name}, self.rays.astype("<f4").tobytes())
+            self.post(*shot)
+
+
 def run(url: str, kinds=LOCAL, options: dict | None = None, opener=open_camera, frames: int = 0, say=print,
-        pause=time.sleep, stop: threading.Event | None = None) -> None:
-    """Chuyển hình cho tới khi ``stop`` (hoặc đủ ``frames`` khung). Mất camera, mất ứng dụng thì chờ rồi nối lại."""
+        pause=time.sleep, stop: threading.Event | None = None, sender=Sender) -> None:
+    """Chuyển hình cho tới khi ``stop`` (hoặc đủ ``frames`` khung). Mất camera, mất ứng dụng thì chờ rồi nối lại.
+
+    ``sender(url, tên)``: cách gửi (lidar: ``lidar_bridge.Sender``)."""
     stop, last, n = stop or threading.Event(), "", 0
     paced = set(kinds) <= {"replay", "synthetic"}    # không phải camera thật: phát theo đúng nhịp đã ghi
 
@@ -94,15 +107,15 @@ def run(url: str, kinds=LOCAL, options: dict | None = None, opener=open_camera, 
             pause(2.0)
             continue
         with cam:
-            sender, start = Sender(url, cam.name), None
+            link, start = sender(url, cam.name), None
             try:
                 for frame in cam:
                     if paced:
                         start = time.monotonic() - frame.stamp if start is None else start
                         stop.wait(max(0.0, start + frame.stamp - time.monotonic()))
                     try:
-                        sender.send(frame)
-                        tell(f"Đang chuyển hình từ {cam.name} tới {url}")
+                        link.send(frame)
+                        tell(f"Đang gửi dữ liệu từ {cam.name} tới {url}")
                     except ConnectionError:
                         tell(f"Chưa nối được tới ứng dụng ở {url}, đang thử lại.")
                         pause(0.5)

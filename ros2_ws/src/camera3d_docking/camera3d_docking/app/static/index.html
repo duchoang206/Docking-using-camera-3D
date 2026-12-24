@@ -39,28 +39,31 @@
 
   <section class="seen">
     <figure class="camera">
-      <canvas id="view" role="img" aria-label="Ảnh độ sâu của camera, viền cam là vật nhận ra được"></canvas>
+      <canvas id="view" role="img" aria-label="Hình từ camera hoặc lidar, viền cam là vật nhận ra được"></canvas>
       <div class="empty" id="empty" hidden>
         <h2 id="empty-title"></h2>
         <p id="empty-text"></p>
         <p class="detail" id="empty-detail"></p>
-        <button class="button primary" id="use-demo">Dùng camera ảo để chạy thử</button>
+        <div class="actions" id="tries">
+          <button class="button primary" id="use-demo">Chạy thử với camera ảo</button>
+          <button class="button" id="use-lidar">Chạy thử với lidar ảo</button>
+        </div>
       </div>
-      <figcaption><span>Ảnh độ sâu: càng gần càng sáng</span><span id="view-info"></span></figcaption>
+      <figcaption><span id="view-what"></span><span id="view-info"></span></figcaption>
     </figure>
     <div class="numbers">
       <div><h2>Lệch ngang</h2><p class="value"><b id="lateral">––</b> mm</p><p class="hint" id="lateral-hint"></p></div>
-      <div><h2>Khoảng cách</h2><p class="value"><b id="distance">––</b> mm</p><p class="hint">từ camera tới mặt trước vật</p></div>
+      <div><h2>Khoảng cách</h2><p class="value"><b id="distance">––</b> mm</p><p class="hint" id="distance-hint"></p></div>
       <div class="zero">
         <button class="button" id="zero">Đặt chỗ này làm mốc 0</button>
-        <p class="hint" id="zero-hint">Bấm khi xe đang đứng thẳng và đúng tâm vật, để bù phần camera lắp lệch.</p>
+        <p class="hint" id="zero-hint">Bấm khi xe đang đứng thẳng và đúng tâm vật, để bù phần lắp lệch trên xe.</p>
       </div>
     </div>
     <form class="demo" id="demo" hidden>
       <header>
-        <h2>Camera ảo</h2>
+        <h2 id="demo-title"></h2>
         <p class="hint">Kéo để đổi vị trí thật của vật rồi so với số đo được.</p>
-        <button class="button" type="button" id="stop-demo">Chuyển sang camera thật</button>
+        <button class="button" type="button" id="stop-demo">Chuyển sang thiết bị thật</button>
       </header>
       <div class="sliders" id="sliders"></div>
     </form>
@@ -97,7 +100,7 @@
       </figure>
       <figure class="solid">
         <div class="stage" id="stage"><canvas id="solid" role="img" aria-label="Hình khối của vật đang khai báo"></canvas><svg id="dims" aria-hidden="true"></svg></div>
-        <figcaption>Phần màu cam là mặt trước, quay về phía camera. Kéo để xoay hình.</figcaption>
+        <figcaption>Phần màu cam là mặt trước, quay về phía xe. Kéo để xoay hình.</figcaption>
       </figure>
     </div>
   </form>
@@ -106,21 +109,21 @@
 <main id="page-caidat" class="settings" hidden>
   <h1>Cài đặt</h1>
   <section>
-    <h2>Camera</h2>
+    <h2>Camera hoặc lidar</h2>
     <div class="grid" data-section="camera"></div>
-    <p class="row"><a class="button" href="api/recording.npz" download>Tải vài giây hình cuối</a>
+    <p class="row"><a class="button" href="api/recording.npz" download>Tải dữ liệu vài giây cuối</a>
       <span class="hint">File .npz để người khác xem lại khi ứng dụng không nhận ra vật.</span></p>
   </section>
   <section>
-    <h2>Vị trí camera trên xe</h2>
+    <h2>Vị trí lắp trên xe</h2>
     <p class="hint" id="mount-now"></p>
     <div class="grid" data-section="mount"></div>
     <p class="row"><button class="button" id="clear-zero" type="button">Bỏ mốc 0 đã đặt</button>
-      <span class="hint">Đưa độ xoay và độ lệch ngang của camera về 0.</span></p>
+      <span class="hint">Đưa độ xoay và độ lệch ngang về 0.</span></p>
   </section>
   <section>
     <h2>Gửi kết quả cho robot</h2>
-    <p class="hint">Mỗi khung hình gửi một gói. Robot cũng có thể tự hỏi ở <code>/api/pose</code>.</p>
+    <p class="hint">Mỗi lần đo gửi một gói. Robot cũng có thể tự hỏi ở <code>/api/pose</code>.</p>
     <div class="grid" data-section="output"></div>
     <pre id="sample" aria-label="Gói dữ liệu mới nhất"></pre>
   </section>

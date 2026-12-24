@@ -49,6 +49,14 @@ def test_signs_follow_the_robot(tmp_path, demo):
     assert p["angle_deg"] == pytest.approx(demo["angle"], abs=0.5)
 
 
+def test_every_open_page_can_show_where_the_virtual_object_really_is(tmp_path):
+    """Mở trên cả máy tính và điện thoại: kéo thanh trượt ở máy này thì máy kia cũng phải ghi đúng vị trí thật."""
+    e = engine(tmp_path)
+    assert run(e, 1)["camera"]["demo"] == DEMO
+    e.update("demo", {"angle": -12})
+    assert run(e, 1)["camera"]["demo"] == {**DEMO, "angle": -12}
+
+
 def test_outline_lies_on_the_object_in_the_image(tmp_path):
     e = engine(tmp_path, {"angle": 0, "lateral": 0, "distance": 1500})
     s = run(e)
@@ -160,7 +168,7 @@ def test_docker_on_windows_waits_for_frames_sent_in(tmp_path, kind):
     e.open_camera = None                                                  # gọi tới là lỗi ngay
     e.update("camera", {"kind": kind})
     s = run(e, 1)
-    assert s["status"] == "NO_CAMERA" and "start.bat" in s["message"]
+    assert s["status"] == "NO_CAMERA" and "start.bat" in s["message"] and "lidar_bridge" in s["message"]
     cam = SyntheticCamera(1.6, 0.0, 5.0, mount=(0.0, 0.3, 10.0))
     for _ in range(3):
         f = cam.read()

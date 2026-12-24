@@ -24,7 +24,8 @@ def main(argv=None) -> int:
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", PORT)))
     ap.add_argument("--data", default=os.environ.get("DATA_DIR", str(Path.home() / "do-goc-lech")),
                     help="nơi lưu các vật đã khai báo và cài đặt")
-    ap.add_argument("--camera", choices=[k for k, _ in SETTINGS["camera"][0].choices], help="đổi loại camera khi khởi động")
+    ap.add_argument("--camera", choices=[k for k, _ in SETTINGS["camera"][0].choices],
+                    help="đổi loại camera hoặc lidar khi khởi động")
     ap.add_argument("--open", action="store_true", help="mở trình duyệt luôn")
     a = ap.parse_args(argv)
     engine = Engine(a.data, local=local_cameras())

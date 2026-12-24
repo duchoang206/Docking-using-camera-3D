@@ -30,7 +30,7 @@ export function svg(tag, attrs = {}, ...children) {
 
 const NUMBER = [0, 1, 2].map((d) => new Intl.NumberFormat("vi-VN",
   { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false }));
-export const number = (v, digits = 0) => NUMBER[digits].format(v);
+export const number = (v, digits = 0) => NUMBER[digits].format(Math.abs(v) < 0.5 / 10 ** digits ? 0 : v);      // không viết -0,0
 
 const PATHS = {
   left: "M4 12a8 8 0 1 0 3-6.2M4 4v5h5",            // xoay trái (ngược chiều kim đồng hồ)

@@ -135,7 +135,8 @@ input:disabled { background: none; border-style: dashed; color: var(--soft); }
 .field { display: grid; gap: 4px; font-size: 14px; }
 .field > span:first-child { font-weight: 600; }
 .field .unit { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; color: var(--soft); }
-.field.check { grid-template-columns: auto 1fr; align-items: center; gap: 10px; min-height: 44px; grid-column: 1 / -1; }
+.field.check { grid-template-columns: auto 1fr; align-items: center; gap: 0 10px; min-height: 44px; grid-column: 1 / -1; }
+.field.check .hint, .field.check .state { grid-column: 2; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips .button { min-height: 38px; font-size: 14px; font-weight: 400; padding: 6px 14px; }
 details summary { cursor: pointer; font-weight: 600; padding: 8px 0; min-height: 40px; }

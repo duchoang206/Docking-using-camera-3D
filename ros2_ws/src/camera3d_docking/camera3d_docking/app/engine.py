@@ -1,4 +1,4 @@
-"""Luồng đo của ứng dụng: camera -> bộ nhận dạng -> trạng thái mới nhất cho giao diện và robot.
+"""Luồng đo của ứng dụng: camera hoặc lidar -> bộ nhận dạng -> trạng thái mới nhất cho giao diện và robot.
 
     e = Engine("du-lieu"); e.start(); e.state()["pose"]["angle_deg"]
 
@@ -19,6 +19,7 @@ import numpy as np
 
 from ..cameras import LOCAL, CameraError, open_first
 from ..cameras import open_camera as open_local_camera
+from ..cameras.lidar import MOUNTS, SyntheticLidar, save_scans
 from ..cameras.remote import RemoteCamera
 from ..cameras.virtual import SyntheticCamera, save_recording
 from ..core import protocol
@@ -26,6 +27,7 @@ from ..core.calibration import Mount, find_floor
 from ..core.cloud import finite_points
 from ..core.estimator import EstimatorParams, Status
 from ..core.geometry import R_LINK_FROM_OPTICAL, T_from_xyz_yaw, inv_T, pose2d, transform_points
+from ..core.lidar import MODELS, LidarFrame, LidarPipeline
 from ..core.pipeline import DockingPipeline
 from ..tools.live import Links
 from . import objects, picture, scan
@@ -34,22 +36,26 @@ from .objects import DeclarationError, Field, ObjectStore
 
 SETTINGS = {
     "camera": (
-        Field("kind", "Loại camera", "auto", type="choice", choices=(
+        Field("kind", "Loại camera hoặc lidar", "auto", type="choice", choices=(
             ("auto", "Tự tìm camera đang cắm"), ("realsense", "Intel RealSense"), ("orbbec", "Orbbec"),
-            ("oakd", "Luxonis OAK-D"), ("remote", "Camera gửi qua mạng"), ("synthetic", "Camera ảo (chạy thử)"))),
+            ("oakd", "Luxonis OAK-D"), ("remote", "Camera hoặc lidar gửi qua mạng"),
+            ("synthetic", "Camera ảo (chạy thử)"), ("lidar-3d-16", "Lidar ảo 16 tia (chạy thử)"),
+            ("lidar-3d-32", "Lidar ảo 32 tia (chạy thử)"), ("lidar-livox", "Lidar ảo kiểu Livox (chạy thử)"),
+            ("lidar-2d", "Lidar ảo 2D (chạy thử)"))),
         Field("serial", "Số serial", "", type="text", hint="chỉ cần khi cắm nhiều camera cùng loại")),
     "demo": (
         Field("angle", "Góc lệch thật", 8.0, -40.0, 40.0, "°"),
         Field("lateral", "Lệch ngang thật", 150.0, -600.0, 600.0),
         Field("distance", "Khoảng cách thật", 1500.0, 700.0, 2800.0)),
     "mount": (
-        Field("auto", "Tự tính độ cao và độ nghiêng từ mặt sàn", True, type="bool"),
-        Field("height", "Độ cao camera", 300.0, 50.0, 2500.0, hint="từ sàn tới camera"),
+        Field("auto", "Tự tính độ cao và độ nghiêng từ mặt sàn", True, type="bool",
+              hint="lidar 2D không thấy sàn: bỏ chọn rồi nhập độ cao"),
+        Field("height", "Độ cao", 300.0, 20.0, 2500.0, hint="từ sàn tới camera hoặc tia quét của lidar"),
         Field("pitch", "Chúc xuống", 10.0, -10.0, 60.0, "°"),
         Field("roll", "Nghiêng sang bên", 0.0, -15.0, 15.0, "°"),
-        Field("x", "Camera nằm trước tâm xe", 0.0, -3000.0, 3000.0),
-        Field("y", "Camera nằm bên trái tâm xe", 0.0, -1500.0, 1500.0),
-        Field("yaw", "Camera xoay sang trái", 0.0, -45.0, 45.0, "°")),
+        Field("x", "Nằm trước tâm xe", 0.0, -3000.0, 3000.0),
+        Field("y", "Nằm bên trái tâm xe", 0.0, -1500.0, 1500.0),
+        Field("yaw", "Xoay sang trái", 0.0, -180.0, 180.0, "°")),
     "output": (
         Field("udp", "Gửi UDP tới", "", type="address", hint="địa chỉ:cổng, ví dụ 192.168.1.50:5005"),
         Field("serial", "Cổng nối tiếp", "", type="text", hint="ví dụ COM5 hoặc /dev/ttyUSB0"),
@@ -61,7 +67,8 @@ SETTINGS = {
 ADVICE = {
     "STARTING": ("Đang khởi động", "Chờ vài giây."),
     "PREPARING": ("Đang chuẩn bị vật", "Chờ vài giây."),
-    "NO_CAMERA": ("Chưa thấy camera", "Cắm camera vào cổng USB 3. Chưa có camera thì bấm Dùng camera ảo để chạy thử."),
+    "NO_CAMERA": ("Chưa thấy camera hoặc lidar", "Cắm camera vào cổng USB 3. Lidar thì chạy lidar_bridge để gửi dữ liệu "
+                                                  "vào đây."),
     "NO_FLOOR": ("Chưa thấy mặt sàn", "Chúc camera xuống để thấy sàn trước vật, hoặc tự nhập độ cao camera "
                                       "trong phần Cài đặt."),
     Status.NO_POINTS.value: ("Chưa thấy vật", "Đặt vật trước camera, cách 0,5 đến 3 m."),
@@ -72,27 +79,47 @@ ADVICE = {
     Status.AMBIGUOUS.value: ("Có hai vật giống nhau", "Xoay camera để trong hình chỉ còn một vật."),
     Status.BLOCKED.value: ("Hốc càng bị bịt", "Vật trước mặt là khối đặc hoặc hốc pallet có đồ chắn."),
     Status.BLIND.value: ("Camera quá gần vật", "Lùi ra để thấy đủ mặt trước."),
+    "NO_HEIGHT": ("Chưa biết độ cao của lidar", "Lidar 2D không thấy sàn nên không tự tính được. Vào Cài đặt, bỏ chọn "
+                                                 "phần tự tính từ mặt sàn rồi nhập độ cao từ sàn tới tia quét."),
+    "SETUP_ERROR": ("Tia quét không trúng vật", ""),              # lời khuyên là lời giải thích của bộ đo, có số cụ thể
 }
 # Trong Docker trên Windows: hình do cửa sổ start.bat đọc rồi gửi vào.
-NO_CAMERA_IN_DOCKER = ("Cắm camera vào cổng USB 3 và để cửa sổ start.bat mở. Chưa có camera thì bấm Dùng camera ảo "
-                       "để chạy thử.")
+NO_CAMERA_IN_DOCKER = ("Cắm camera vào cổng USB 3 và để cửa sổ start.bat mở. Lidar thì chạy lidar_bridge để gửi dữ liệu "
+                       "vào đây.")
 
 
-class DemoCamera(SyntheticCamera):
-    """Camera ảo chạy theo giờ thật, chiếu đúng vật đã khai báo; đổi được vật và chỗ đứng trong lúc chạy."""
-
-    def __init__(self, model, place: dict, pace: bool = True, fps: float = 10.0):
-        super().__init__(boxes=[], mount=(0.0, 0.30, 10.0), fps=fps)
-        self.name, self.pace, self._due = "Camera ảo", pace, 0.0
-        self.show(model)
-        self.place(**place)
+class Demo:
+    """Phần chung của camera ảo và lidar ảo: chạy theo giờ thật, đổi được vật và chỗ đứng trong lúc chạy."""
+    pace, _due = True, 0.0
 
     def show(self, model) -> None:
-        """Vật ghép từ khối hộp thì chiếu khối hộp; vật quét và bản vẽ CAD thì phủ các điểm bề mặt lên hình."""
+        """Vật ghép từ khối hộp thì chiếu khối hộp; vật quét và bản vẽ CAD thì dùng các điểm bề mặt."""
         self.boxes, self.dots = model.boxes, None
         if not model.boxes:
             self.dots = model.template.points
             self.gap = 1.5 * float(np.median(model.template.kdtree().query(self.dots[::20], k=2)[0][:, 1]))
+
+    def place(self, angle: float, lateral: float, distance: float) -> None:
+        """Đặt vật sao cho phép đo đúng phải ra góc (độ), lệch ngang và khoảng cách (mm) này."""
+        a, d, q = math.radians(angle), distance / 1000.0, lateral / 1000.0
+        self.object_pose = (d * math.cos(a) + q * math.sin(a), d * math.sin(a) - q * math.cos(a), a)
+
+    def _in_time(self, frame, period: float):
+        if self.pace:
+            time.sleep(max(0.0, self._due - time.monotonic()))
+            self._due = time.monotonic() + period
+        frame.stamp = time.monotonic()
+        return frame
+
+
+class DemoCamera(Demo, SyntheticCamera):
+    """Camera ảo chiếu đúng vật đã khai báo."""
+
+    def __init__(self, model, place: dict, pace: bool = True, fps: float = 10.0):
+        super().__init__(boxes=[], mount=(0.0, 0.30, 10.0), fps=fps)
+        self.name, self.pace = "Camera ảo", pace
+        self.show(model)
+        self.place(**place)
 
     def _cover(self, depth: np.ndarray) -> None:
         c, (x, y, yaw) = self.camera, self.object_pose
@@ -108,20 +135,27 @@ class DemoCamera(SyntheticCamera):
                 np.minimum.at(depth, (i[k], j[k]), Z[k])
         depth[~np.isfinite(depth)] = 0.0
 
-    def place(self, angle: float, lateral: float, distance: float) -> None:
-        """Đặt vật sao cho phép đo đúng phải ra góc (độ), lệch ngang và khoảng cách (mm) này."""
-        a, d, q = math.radians(angle), distance / 1000.0, lateral / 1000.0
-        self.object_pose = (d * math.cos(a) + q * math.sin(a), d * math.sin(a) - q * math.cos(a), a)
-
     def read(self, timeout: float = 2.0):
         frame = super().read(timeout)
         if self.dots is not None:
             self._cover(frame.depth)
-        if self.pace:
-            time.sleep(max(0.0, self._due - time.monotonic()))
-            self._due = time.monotonic() + 1.0 / self.fps
-        frame.stamp = time.monotonic()
-        return frame
+        return self._in_time(frame, 1.0 / self.fps)
+
+
+class DemoLidar(Demo, SyntheticLidar):
+    """Lidar ảo quét đúng vật đã khai báo, đặt trong căn phòng trống."""
+
+    def __init__(self, kind: str, model, place: dict, pace: bool = True):
+        super().__init__(kind, mount=replace(MOUNTS[kind], x=0.0))
+        self.name, self.pace = dict(SETTINGS["camera"][0].choices)["lidar-" + kind].split(" (")[0], pace
+        if not self.model.planar:                          # chỉ dựng phía trước xe: các tia khác không giúp gì
+            full, turn = self.model.azimuth_range, min(180.0, self.model.azimuth_range)
+            self.beams = replace(self.model, azimuth_range=turn, rays=round(self.model.rays * turn / full))
+        self.show(model)
+        self.place(**place)
+
+    def read(self, timeout: float = 2.0):
+        return self._in_time(super().read(timeout), 0.1)
 
 
 class Settings(dict):
@@ -162,6 +196,7 @@ class Engine:
         self.store, self.settings, self.local = ObjectStore(data_dir), Settings(data_dir), tuple(local)
         self.remote, self.open_camera, self.pace = RemoteCamera(), open_local_camera, pace
         self.camera = self.pipe = self.links = self.spec = self.model = self.frame = None
+        self.lidar = None                                  # ``LidarModel`` đang dùng; None: camera
         self._lock = threading.RLock()
         self._new = threading.Condition(self._lock)
         self._stop, self._thread = threading.Event(), None
@@ -208,32 +243,37 @@ class Engine:
         return {**out, "age": round(max(age, 0.0), 3)}
 
     def picture(self) -> bytes:
-        """Ảnh PNG của khung mới nhất (rỗng khi chưa có camera)."""
+        """Ảnh PNG của khung hoặc vòng quét mới nhất (rỗng khi chưa có camera)."""
         with self._lock:
             frame, seq = self.frame, self._seq
             if frame is None or self._picture[0] == seq:
                 return self._picture[1] if frame is not None else b""
-        data = picture.png(picture.shade(frame.depth))
+        data = picture.png(frame.rgb())
         self._picture = (seq, data)
         return data
 
     def recording(self) -> bytes:
-        """Vài giây khung hình cuối, dạng .npz, mở lại được bằng ``live --camera replay``."""
+        """Vài giây cuối, dạng .npz, mở lại được bằng ``live --camera replay`` (lidar: ``live --lidar ... --file``)."""
         with self._lock:
             frames = list(self._frames)
         if not frames:
             raise DeclarationError("Chưa có khung hình nào để ghi")
         out = io.BytesIO()
-        save_recording(out, frames)
+        (save_scans if isinstance(frames[0], LidarFrame) else save_recording)(out, frames)
         return out.getvalue()
 
     def update(self, section: str, values: dict) -> dict:
         with self._lock:
             new = self.settings.check(section, values)
+            if section == "mount" and self._floor and self.settings["mount"]["auto"] and not new["auto"]:
+                roll, pitch, height = self._floor             # bỏ tự tính: các ô mang số đang dùng, không phải mặc định
+                now = {"height": round(1000 * height, 1), "pitch": round(math.degrees(pitch), 2),
+                       "roll": round(math.degrees(roll), 2)}
+                new = self.settings.check(section, {**now, **values})
             changed = {k for k, v in new.items() if v != self.settings[section][k]}
             self.settings[section] = new
             self.settings.save()
-            if section == "demo" and isinstance(self.camera, DemoCamera):
+            if section == "demo" and isinstance(self.camera, Demo):
                 self.camera.place(**new)
             if changed:
                 self._todo |= {"camera": {"camera"}, "mount": {"level", "pipe"}, "output": {"links", "pipe"}}.get(
@@ -275,8 +315,8 @@ class Engine:
                 raise DeclarationError("Chưa đo được vật nên chưa đặt mốc 0 được")
             m = self.settings["mount"]
             T_cam_base = inv_T(T_from_xyz_yaw(m["x"] / 1000, m["y"] / 1000, 0.0, math.radians(m["yaw"])))
-            x, y, yaw = np.mean([pose2d(T_cam_base @ T_from_xyz_yaw(p[0], p[1], 0.0, p[2]))
-                                 for p in list(self._poses)], axis=0)
+            x, y, yaw = np.mean(self._poses, axis=0)             # trong hệ của xe góc vật không bao giờ gần ±180°
+            x, y, yaw = pose2d(T_cam_base @ T_from_xyz_yaw(x, y, 0.0, yaw))
             offset = math.sin(yaw) * x - math.cos(yaw) * y       # tâm vật nằm lệch bao nhiêu sau khi xoay
             self._move_camera(yaw=round(math.degrees(-yaw), 2), y=round(1000 * offset, 1))
 
@@ -292,6 +332,9 @@ class Engine:
     def scan(self, name: str, timeout: float = 30.0) -> dict:
         """Quét vật đang ở giữa hình thành một khai báo mới; chờ tới khi xong."""
         with self._lock:
+            if self.lidar is not None:
+                raise DeclarationError("Điểm của lidar quá thưa để quét vật: khai báo bằng kích thước hoặc bản vẽ CAD, "
+                                       "hoặc quét bằng camera")
             if self._scan is not None:
                 raise DeclarationError("Đang quét, chờ một chút")
             job = self._scan = {"name": name, "frames": [], "done": threading.Event(), "result": None}
@@ -359,7 +402,7 @@ class Engine:
                 continue
             self.spec, self.model = spec, model
             break
-        if isinstance(self.camera, DemoCamera):
+        if isinstance(self.camera, Demo):
             self.camera.show(self.model)
 
     def _find_camera(self) -> bool:
@@ -368,6 +411,8 @@ class Engine:
         reason = ""
         if kind == "synthetic":
             self.camera = DemoCamera(self.model, self.settings["demo"], self.pace)
+        elif kind.startswith("lidar-"):
+            self.camera = DemoLidar(kind[6:], self.model, self.settings["demo"], self.pace)
         elif kind == "remote" or not self.local or (kind == "auto" and self.remote.alive):
             self.camera = self.remote
         else:
@@ -398,7 +443,10 @@ class Engine:
     def _mount(self) -> Mount:
         m = self.settings["mount"]
         roll, pitch, height = (math.radians(m["roll"]), math.radians(m["pitch"]), m["height"] / 1000)
-        if m["auto"]:
+        if self.lidar is not None and self.lidar.planar:   # gắn nằm ngang, chỉ cần biết độ cao
+            roll = pitch = 0.0
+            height = self.camera.mount.z if m["auto"] else height
+        elif m["auto"]:
             roll, pitch, height = self._floor
         return Mount(m["x"] / 1000, m["y"] / 1000, height, math.degrees(roll), math.degrees(pitch), m["yaw"])
 
@@ -421,25 +469,49 @@ class Engine:
         return old is None or max(abs(floor[0] - old[0]), abs(floor[1] - old[1])) > 0.004 or abs(floor[2] - old[2]) > 0.004
 
     def _measure(self, frame, rebuild: bool) -> None:
-        t0 = time.perf_counter()
-        if self._floor is None and self.settings["mount"]["auto"] and not self._level(frame):
+        t0, auto = time.perf_counter(), self.settings["mount"]["auto"]
+        if self.camera.model is not self.lidar:            # vừa đổi giữa camera và lidar
+            self.lidar, self._floor, self.pipe = self.camera.model, None, None
+            self._frames.clear()
+        self._frames.append(frame)
+        why = ""
+        if self.lidar is not None and self.lidar.planar:
+            why = "NO_HEIGHT" if auto and not isinstance(self.camera, Demo) else ""
+        elif self._floor is None and auto and not self._level(frame):
+            why = "NO_FLOOR"
+        if why:
             self.pipe = None
-            self._publish("NO_FLOOR", frame=frame)
+            self._publish(why, view=self._view(frame))
             return
-        if self.pipe is None or rebuild:
-            self._build_pipe()
-        det = self.pipe.update(frame)
-        if self._level(frame, det):                        # camera vừa bị dời: đo lại khung này
-            self._build_pipe()
+        try:
+            if self.pipe is None or rebuild:
+                self._build_pipe()
             det = self.pipe.update(frame)
+            if self._level(frame, det):                    # camera vừa bị dời: đo lại khung này
+                self._build_pipe()
+                det = self.pipe.update(frame)
+        except ValueError as ex:                           # lidar 2D quét ngang qua phía trên vật
+            if self.pipe is not None:
+                raise
+            self._publish("SETUP_ERROR", str(ex), self._view(frame))
+            return
         fix = self.pipe.coordinates()
-        self._publish(det.status.value, det.message, frame, det, fix, 1000 * (time.perf_counter() - t0))
+        self._publish(det.status.value, det.message, self._view(frame), det, fix, 1000 * (time.perf_counter() - t0))
 
     def _build_pipe(self) -> None:
-        t = self.model.template
-        self.pipe = DockingPipeline(t, self._mount(), goal=(-self.settings["output"]["stop"] / 1000, 0.0, 0.0),
-                                    params=EstimatorParams.for_object(t))
+        t, self.pipe = self.model.template, None
         self._poses.clear()
+        options = {"goal": (-self.settings["output"]["stop"] / 1000, 0.0, 0.0), "params": EstimatorParams.for_object(t)}
+        self.pipe = (DockingPipeline(t, self._mount(), **options) if self.lidar is None
+                     else LidarPipeline(t, self.lidar, self._mount(), **options))
+
+    def _view(self, frame):
+        """Hình để hiện lên màn hình; lidar: cả đám mây đang dùng để đo."""
+        if self.lidar is None:
+            return picture.DepthPicture(frame)
+        if self.pipe is None:                              # chưa biết lidar gắn ở đâu: vẽ như gắn ngang, cao 30 cm
+            return picture.CloudPicture(frame, Mount(0.0, 0.0, 0.3, 0.0, 0.0, self.settings["mount"]["yaw"]))
+        return picture.CloudPicture(self.pipe.cloud, self._mount(), float(self.model.size[2]))
 
     def _scan_frame(self, frame) -> None:
         job = self._scan
@@ -447,7 +519,8 @@ class Engine:
         if len(job["frames"]) < scan.FRAMES:
             return
         try:
-            mount = replace(self._mount(), x=0.0, y=0.0, yaw_deg=0.0) if self._floor or not self.settings["mount"]["auto"] else None
+            known = self._floor or not self.settings["mount"]["auto"]
+            mount = replace(self._mount(), x=0.0, y=0.0, yaw_deg=0.0) if known else None
             template = scan.scan(job["frames"], mount, job["name"])
             with self._lock:
                 job["result"] = self.store.save_scan(job["name"], template)
@@ -457,29 +530,34 @@ class Engine:
         job["done"].set()
 
     # ------------------------------------------------------------------ công bố kết quả
-    def _publish(self, status: str, detail: str = "", frame=None, det=None, fix=None, ms: float = 0.0) -> None:
+    def _publish(self, status: str, detail: str = "", view=None, det=None, fix=None, ms: float = 0.0) -> None:
         title, advice = ADVICE.get(status, ("Đang đo", ""))
-        if status == "NO_CAMERA" and not self.local:
-            advice = NO_CAMERA_IN_DOCKER
+        if status == "NO_CAMERA":
+            advice = advice if self.local else NO_CAMERA_IN_DOCKER
+        elif self.lidar is not None:
+            title, advice, detail = (s.replace("camera", "lidar").replace("Camera", "Lidar")
+                                     for s in (title, advice, detail))
+        advice = advice or detail
         now = self.clock()
-        if frame is not None:
-            self._frames.append(frame)
         gaps = np.diff([f.stamp for f in list(self._frames)[-10:]])
         fps = 1 / max(float(np.median(gaps)), 1e-3) if len(gaps) else 0.0
-        shown = self.frame if status == "PREPARING" else frame                 # đang dựng vật mới: giữ hình đang có
+        shown = self.frame if status == "PREPARING" else view                  # đang dựng vật mới: giữ hình đang có
         mount = self.settings["mount"]
         state = {
             "status": status, "title": title, "message": advice, "detail": detail, "pose": None, "outline": [],
             "camera": {"ok": shown is not None, "name": self.camera.name if self.camera else "",
-                       "demo": isinstance(self.camera, DemoCamera), "fps": round(fps, 1),
-                       "size": list(shown.depth.shape[::-1]) if shown is not None else [0, 0]},
+                       "demo": dict(self.settings["demo"]) if isinstance(self.camera, Demo) else None,
+                       "fps": round(fps, 1), "size": list(shown.size) if shown is not None else [0, 0],
+                       "lidar": next((k for k, m in MODELS.items() if m is self.lidar), ""),
+                       "points": len(self._frames[-1].points) if self.lidar and self._frames else 0},
             "object": {"id": self.spec["id"], "name": self.spec["name"]} if self.model else None,
             "mount": {"auto": mount["auto"], "zeroed": bool(mount["yaw"] or mount["y"])},
             "ms": round(ms, 1), "link_error": self._link_error, "scanning": self._scan is not None}
         robot = {"ok": False, "status": status}
-        if self.pipe is not None and frame is not None:
+        if self.pipe is not None and view is not None:
             m = self._mount()
-            state["mount"].update(height_mm=round(1000 * m.z), pitch_deg=round(m.pitch_deg, 1), roll_deg=round(m.roll_deg, 1))
+            state["mount"].update(height_mm=round(1000 * m.z), pitch_deg=round(m.pitch_deg, 1),
+                                  roll_deg=round(m.roll_deg, 1))
             state["top"] = self._top_view(fix)
         if fix is not None:
             face = fix.error.remaining + self.settings["output"]["stop"] / 1000
@@ -488,7 +566,7 @@ class Engine:
             state["pose"] = pose
             if det is not None and det.status == Status.OK:
                 self._poses.append(fix.object)
-                state["outline"] = self._outline(frame, det)
+                state["outline"] = self._outline(view, det)
                 state["quality"] = {k: round(float(det.quality[k]), 4) for k in ("coverage", "rmse")}
             robot = {**json.loads(protocol.encode_json(self._seq + 1, fix, status)), **pose}
             del robot["v"], robot["w"]                     # ứng dụng chỉ đo, không ra lệnh tốc độ
@@ -496,12 +574,12 @@ class Engine:
             self._seq += 1
             state["seq"] = robot["seq"] = self._seq
             self._state, self.frame = state, shown
-            self._last = (robot, frame.stamp if frame is not None else now)
+            self._last = (robot, view.stamp if view is not None else now)
             self._new.notify_all()
         self._send(robot, fix)
 
     def _top_view(self, fix) -> dict:
-        """Hình chiếu bằng (mm, trong hệ của xe): các điểm camera thấy, chân vật, vị trí camera."""
+        """Hình chiếu bằng (mm, trong hệ của xe): các điểm thấy được, chân vật, vị trí camera hoặc lidar."""
         S = self.pipe.estimator.last_scene
         S = S[:: max(1, len(S) // 500), :2] if S is not None else np.zeros((0, 2))
         out = {"points": np.round(1000 * S).astype(int).ravel().tolist(),
@@ -513,10 +591,10 @@ class Engine:
             out["object"] = np.round(1000 * (C @ T[:3, :3].T + T[:3, 3])[:, :2]).astype(int).tolist()
         return out
 
-    def _outline(self, frame, det) -> list:
+    def _outline(self, view, det) -> list:
         est = self.pipe.estimator
         T = inv_T(self.pipe.T_est_opt) @ inv_T(est.leveling_T) @ det.T_base_obj
-        return np.round(picture.project(frame, T, self.model.outline), 4).reshape(-1, 4).tolist()
+        return np.round(view.lines(T, self.model.outline), 4).reshape(-1, 4).tolist()
 
     # ------------------------------------------------------------------ đường ra robot
     def _open_links(self) -> None:
