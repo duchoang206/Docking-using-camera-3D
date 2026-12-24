@@ -1,8 +1,10 @@
-"""Node ROS 2 `pose_estimator`: PointCloud2 -> pose vật cần dock -> `detected_dock_pose`.
+"""Node ROS 2 `pose_estimator`: PointCloud2 hoặc LaserScan -> pose vật cần dock -> `detected_dock_pose`.
 
 Lớp vỏ mỏng quanh core.estimator.DockPoseEstimator + core.kalman.StaticPoseKF:
 - Mỗi cloud (giới hạn max_rate_hz, chỉ xử lý khung MỚI NHẤT): TF tại stamp của cloud
   -> estimator -> nếu OK: đổi sang odom, cập nhật Kalman -> phát pose (stamp của cloud).
+- sensor khác "camera" (3d-16, 3d-32, livox, 2d): mỗi vòng quét được khử méo theo TF rồi gộp với các vòng trước
+  (core.lidar) trước khi vào estimator. Lidar 2D đọc LaserScan trên topic `scan`.
 - Timer: phát lại pose Kalman (stamp = now) khi mới mất dấu < hold_timeout hoặc robot
   đang trong vùng mù (quá gần vật) -> Nav2/bộ điều khiển không báo "mất phát hiện".
 """
@@ -11,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from dataclasses import replace
 
 import numpy as np
 import rclpy
@@ -19,22 +22,25 @@ from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
-from sensor_msgs.msg import PointCloud2
+from sensor_msgs.msg import LaserScan, PointCloud2
 from std_msgs.msg import String
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import Buffer, TransformException
 
+from ..core.calibration import Mount
 from ..core.estimator import DockPoseEstimator, EstimatorParams, QualityParams, Status
 from ..core.geometry import T_from_xyz_yaw, inv_T, pose2d, transform_points, yaw_of
 from ..core.kalman import StaticPoseKF
+from ..core.lidar import MODELS, ScanBuffer, deskew, tuned
 from ..core.registration import IcpParams
 from ..core.search import SearchParams
 from ..core.template import Template, resolve_template
-from .conversions import (T_to_pose, pointcloud2_to_xyz, start_tf_listener, stop_tf_listener,
+from .conversions import (T_to_pose, lidar_frame, pointcloud2_to_xyz, start_tf_listener, stop_tf_listener,
                           transform_to_T, xyz_to_pointcloud2)
 
 DEFAULTS = {
     "base_frame": "base_link", "fixed_frame": "odom", "template_path": "euro_pallet.npz",
+    "sensor": "camera", "lidar.scans": 10, "lidar.noise": 0.0, "lidar.min_range": 0.0,
     "cloud_stride": 2, "max_rate_hz": 10.0, "publish_rate_hz": 10.0, "hold_timeout": 2.0,
     "blind_zone_distance": 0.6, "start_enabled": True, "use_expected_pose": False,
     "expected_pose": [1.2, 0.0, 0.0],
@@ -53,6 +59,24 @@ DEFAULTS = {
 }
 
 
+class TfPath:
+    """Robot ở đâu trong lúc lidar đang quét, hỏi TF (thay cho ``OdomBuffer`` của ``deskew``). Đầu kia vòng quét có khi
+    odometry chưa tới kịp nên chờ một chút; đã thiếu một chỗ thì thôi, không chờ thêm."""
+
+    def __init__(self, node):
+        self.node, self.lost = node, False
+
+    def at(self, stamp: float):
+        if not self.lost:
+            try:
+                return pose2d(transform_to_T(self.node.tf_buffer.lookup_transform(
+                    self.node.fixed_frame, self.node.base_frame, Time(nanoseconds=round(stamp * 1e9)),
+                    timeout=Duration(seconds=0.05)).transform))
+            except TransformException:
+                self.lost = True
+        return None
+
+
 class PoseEstimatorNode(Node):
     def __init__(self, **kwargs):
         super().__init__("pose_estimator", **kwargs)
@@ -62,7 +86,47 @@ class PoseEstimatorNode(Node):
         self.P = P
         self.base_frame, self.fixed_frame = P["base_frame"], P["fixed_frame"]
         self.template = Template.load(resolve_template(P["template_path"]))
-        ep = EstimatorParams(
+        if P["sensor"] != "camera" and P["sensor"] not in MODELS:
+            raise ValueError(f"sensor: {P['sensor']!r} không có, chỉ nhận camera, {', '.join(MODELS)}")
+        self.lidar = MODELS.get(P["sensor"])
+        if self.lidar:
+            self.lidar = replace(self.lidar, noise=P["lidar.noise"] or self.lidar.noise,
+                                 min_range=P["lidar.min_range"] or self.lidar.min_range)
+        t0 = time.perf_counter()
+        # Lidar: mẫu và tham số tùy chỗ gắn, mà chỗ gắn chỉ biết từ TF nên tới vòng quét đầu tiên mới dựng.
+        self.estimator = None if self.lidar else DockPoseEstimator(self.template, self._params())
+        self.mount = self.merge = None
+        self.kf = StaticPoseKF(q_xy=P["kalman.q_xy"], q_yaw=math.radians(P["kalman.q_yaw_deg"]),
+                               gate_chi2=P["kalman.gate_chi2"])
+        self.r_min = np.diag([P["kalman.r_min_xy"] ** 2, P["kalman.r_min_xy"] ** 2,
+                              math.radians(P["kalman.r_min_yaw_deg"]) ** 2])
+        self.enabled = bool(P["start_enabled"])
+        self._last_proc = 0.0
+        self.blind = False               # mặt trước vật đã ra khỏi tầm nhìn cảm biến
+        self._last_accept = None
+        self._last_tpl = 0.0
+        self.z_obj = 0.0
+        self.tf_buffer = Buffer()
+        self.tf_listener = start_tf_listener(self.tf_buffer)
+        qos = QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST,
+                         reliability=ReliabilityPolicy.BEST_EFFORT)
+        kind, topic = (LaserScan, "scan") if self.lidar and self.lidar.planar else (PointCloud2, "points")
+        self.create_subscription(kind, topic, self._on_cloud, qos)
+        self.pub_pose = self.create_publisher(PoseStamped, "detected_dock_pose", 10)
+        self.pub_raw = self.create_publisher(PoseWithCovarianceStamped, "~/pose_raw", 10)
+        self.pub_tpl = self.create_publisher(PointCloud2, "~/aligned_template", 1)
+        self.pub_roi = self.create_publisher(PointCloud2, "~/roi_cloud", 1)
+        self.pub_status = self.create_publisher(String, "~/status", 10)
+        self.create_service(Trigger, "~/reset", self._on_reset)
+        self.create_service(SetBool, "~/enable", self._on_enable)
+        self.create_timer(1.0 / P["publish_rate_hz"], self._on_timer)
+        self.get_logger().info(
+            f"Template '{self.template.name}' ({len(self.template.points)} điểm) sẵn sàng sau "
+            f"{time.perf_counter() - t0:.1f} s — cảm biến {P['sensor']}, chờ {kind.__name__} trên '{topic}'")
+
+    def _params(self) -> EstimatorParams:
+        P = self.P
+        return EstimatorParams(
             roi_min=tuple(P["roi.min"]), roi_max=tuple(P["roi.max"]), floor_z=P["floor_z"],
             floor_leveling=P["floor_leveling"], voxel_size=P["voxel_size"],
             min_points_per_voxel=P["min_points_per_voxel"], nn_grid=P["nn_grid"],
@@ -80,34 +144,6 @@ class PoseEstimatorNode(Node):
                                   min_front=P["quality.min_front"],
                                   max_extra_width=P["quality.max_extra_width"],
                                   ambiguity_ratio=P["quality.ambiguity_ratio"]))
-        t0 = time.perf_counter()
-        self.estimator = DockPoseEstimator(self.template, ep)
-        self.kf = StaticPoseKF(q_xy=P["kalman.q_xy"], q_yaw=math.radians(P["kalman.q_yaw_deg"]),
-                               gate_chi2=P["kalman.gate_chi2"])
-        self.r_min = np.diag([P["kalman.r_min_xy"] ** 2, P["kalman.r_min_xy"] ** 2,
-                              math.radians(P["kalman.r_min_yaw_deg"]) ** 2])
-        self.enabled = bool(P["start_enabled"])
-        self._last_proc = 0.0
-        self.blind = False               # mặt trước vật đã ra khỏi tầm nhìn camera
-        self._last_accept = None
-        self._last_tpl = 0.0
-        self.z_obj = 0.0
-        self.tf_buffer = Buffer()
-        self.tf_listener = start_tf_listener(self.tf_buffer)
-        qos = QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST,
-                         reliability=ReliabilityPolicy.BEST_EFFORT)
-        self.create_subscription(PointCloud2, "points", self._on_cloud, qos)
-        self.pub_pose = self.create_publisher(PoseStamped, "detected_dock_pose", 10)
-        self.pub_raw = self.create_publisher(PoseWithCovarianceStamped, "~/pose_raw", 10)
-        self.pub_tpl = self.create_publisher(PointCloud2, "~/aligned_template", 1)
-        self.pub_roi = self.create_publisher(PointCloud2, "~/roi_cloud", 1)
-        self.pub_status = self.create_publisher(String, "~/status", 10)
-        self.create_service(Trigger, "~/reset", self._on_reset)
-        self.create_service(SetBool, "~/enable", self._on_enable)
-        self.create_timer(1.0 / P["publish_rate_hz"], self._on_timer)
-        self.get_logger().info(
-            f"Template '{self.template.name}' ({len(self.template.points)} điểm) sẵn sàng sau "
-            f"{time.perf_counter() - t0:.1f} s — chờ PointCloud2 trên 'points'")
 
     def destroy_node(self):
         stop_tf_listener(self.tf_listener)  # dừng luồng TF trước khi hủy node
@@ -116,7 +152,10 @@ class PoseEstimatorNode(Node):
     # ------------------------------------------------------------------ services
     def _on_reset(self, _req, res):
         self.kf.reset()
-        self.estimator.reset()
+        if self.estimator:
+            self.estimator.reset()
+        if self.merge:
+            self.merge.clear()
         self._last_accept = None
         self.blind = False
         res.success, res.message = True, "Đã reset bộ lọc và cân bằng sàn"
@@ -148,11 +187,25 @@ class PoseEstimatorNode(Node):
         return math.hypot(self.kf.x[0] - T[0, 3], self.kf.x[1] - T[1, 3])
 
     # ------------------------------------------------------------------ xử lý cloud
-    def _on_cloud(self, msg: PointCloud2):
+    def _merge_sweep(self, msg, T_bl, T_ob):
+        """Vòng quét của lidar gắn ở ``T_bl`` -> (điểm trong base, chỗ đặt lidar, các tia đã đi qua đâu, trạng thái)."""
+        if self.mount is None or not np.allclose(T_bl, self.mount.T_base_link(), atol=1e-3):
+            mount = Mount.from_T(T_bl)                     # lần đầu, hoặc vừa sửa TF của lidar
+            template, seat, params = tuned(self.template, self.lidar, mount, self._params())
+            self.T_seat = seat.T_base_optical()
+            self.merge = ScanBuffer(mount, self.P["lidar.scans"], self.lidar.noise)
+            self.estimator, self.mount = DockPoseEstimator(template, params), mount
+        raw = replace(lidar_frame(msg), planar=self.lidar.planar)
+        sweep = deskew(raw, TfPath(self), self.mount)
+        frame = self.merge.add(sweep, pose2d(T_ob))
+        state = {"sweeps": len(self.merge.items), "deskewed": raw.times is not None and sweep.times is None}
+        return transform_points(self.T_seat, frame.cloud()), self.T_seat[:3, 3], frame.view(self.T_seat), state
+
+    def _on_cloud(self, msg):
         if not self.enabled:
             return
-        t_now = time.monotonic()
-        if t_now - self._last_proc < 1.0 / self.P["max_rate_hz"]:
+        t_now = time.perf_counter()               # Windows: monotonic chỉ mịn 16 ms
+        if t_now - self._last_proc < 0.9 / self.P["max_rate_hz"]:   # 0.9: lidar 10 Hz tới sớm vài ms thì đừng bỏ
             return
         self._last_proc = t_now
         stamp = Time.from_msg(msg.header.stamp)
@@ -175,10 +228,22 @@ class PoseEstimatorNode(Node):
         elif self.P["use_expected_pose"]:
             ex, ey, eyaw = self.P["expected_pose"]
             prior = T_from_xyz_yaw(ex, ey, 0.0, math.radians(eyaw))
-        P = transform_points(T_bc, pointcloud2_to_xyz(msg, int(self.P["cloud_stride"])))
-        # Camera gắn xa phía trước base_link có thể mù trước khi tới blind_zone_distance.
-        self.blind = self.kf.initialized and not self.estimator.front_in_view(P, T_bc[:3, 3], prior)
-        det = self.estimator.process(P, T_bc[:3, 3], prior, search=not self.blind)
+        extra = {}
+        if self.lidar:
+            try:
+                P, eye, view, extra["lidar"] = self._merge_sweep(msg, T_bc, T_ob)
+            except ValueError as ex:                       # lidar 2D quét ngang qua phía trên vật
+                self.get_logger().warn(str(ex), throttle_duration_sec=5.0)
+                self._status({"status": "SETUP_ERROR", "message": str(ex)})
+                return
+            if not extra["lidar"]["deskewed"]:
+                self.get_logger().warn("Không biết giờ đo từng điểm (driver không ghi, hoặc thiếu TF giữa vòng quét) nên "
+                                       "không khử méo được: đi chậm hoặc đứng lại khi đo", once=True)
+        else:
+            P, eye, view = transform_points(T_bc, pointcloud2_to_xyz(msg, int(self.P["cloud_stride"]))), T_bc[:3, 3], None
+        # Cảm biến gắn xa phía trước base_link có thể mù trước khi tới blind_zone_distance.
+        self.blind = self.kf.initialized and not self.estimator.front_in_view(P, eye, prior)
+        det = self.estimator.process(P, eye, prior, search=not self.blind, view=view)
         accepted = False
         if det.status == Status.OK:
             T_odom_obj = T_ob @ det.T_base_obj
@@ -196,7 +261,7 @@ class PoseEstimatorNode(Node):
                       "accepted": accepted, "n_points": det.n_points,
                       "quality": {k: round(float(v), 4) for k, v in det.quality.items()},
                       "timings_ms": {k: round(v, 1) for k, v in det.timings.items()},
-                      "floor": det.floor})
+                      "floor": det.floor, **extra})
 
     def _publish_debug(self, det, stamp_msg, t_now):
         if det.T_base_obj is None:

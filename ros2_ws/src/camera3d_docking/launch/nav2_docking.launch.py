@@ -18,7 +18,9 @@ def generate_launch_description():
     cfg = os.path.join(share, "config")
     lc = LaunchConfiguration
     args = [
+        DeclareLaunchArgument("sensor", default_value="camera", description="camera, 3d-16, 3d-32, livox, 2d"),
         DeclareLaunchArgument("points_topic", default_value="/camera/points"),
+        DeclareLaunchArgument("scan_topic", default_value="/scan"),
         DeclareLaunchArgument("template", default_value="euro_pallet.npz"),
         DeclareLaunchArgument("estimator_params", default_value=os.path.join(cfg, "estimator.yaml")),
         DeclareLaunchArgument("docking_params", default_value=os.path.join(cfg, "nav2_docking.yaml")),
@@ -27,9 +29,9 @@ def generate_launch_description():
     estimator = Node(
         package="camera3d_docking", executable="pose_estimator", name="pose_estimator",
         output="screen", additional_env={"PYTHONNOUSERSITE": "1"},
-        parameters=[lc("estimator_params"), {"template_path": lc("template"),
+        parameters=[lc("estimator_params"), {"template_path": lc("template"), "sensor": lc("sensor"),
                                              "use_sim_time": lc("use_sim_time")}],
-        remappings=[("points", lc("points_topic"))])
+        remappings=[("points", lc("points_topic")), ("scan", lc("scan_topic"))])
     docking_server = Node(
         package="opennav_docking", executable="opennav_docking", name="docking_server",
         output="screen",

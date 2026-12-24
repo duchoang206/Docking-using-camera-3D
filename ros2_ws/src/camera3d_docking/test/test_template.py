@@ -137,3 +137,17 @@ def test_free_samples_cover_both_fork_pockets_only():
     assert ((z > 0.03) & (z < 0.10)).all()
     plate = tp.template_from_boxes([s.Box((0.01, 0.0, 0.3), (0.02, 1.0, 0.6))], "plate")
     assert len(plate.free_samples(z_min=0.03)[0]) == 0
+
+
+def test_rows_tell_how_an_object_can_be_taken_for_itself():
+    """Xe đẩy lùi một chiều sâu, hay sang ngang một bề rộng, thì chân trùng vào chân khác. Thùng thì không có chỗ nào."""
+    legs = [s.Box((x, y, 0.4), (0.05, 0.05, 0.8)) for x in (0.025, 0.875) for y in (-0.275, 0.275)]
+    top = s.Box((0.45, 0.0, 0.85), (0.90, 0.60, 0.10))
+    P, moves, here, there = tp.template_from_boxes([*legs, top], "xe").rows(0.03)
+    want = [(0.0, -0.55), (0.0, 0.55), (0.85, -0.55), (0.85, 0.0), (0.85, 0.55)]
+    np.testing.assert_allclose(moves[:, :2], want, atol=0.006)
+    # Dời một chiều sâu: hai chân sau chỉ có ở chỗ cũ, hai chân trước trùng vào chân sau; dời ngược thì ngược lại.
+    front, back = (P[:, 0] < 0.1) & (P[:, 2] < 0.75), (P[:, 0] > 0.8) & (P[:, 2] < 0.75)
+    assert here[3][back].all() and not here[3][front].any()
+    assert there[3][front].all() and not there[3][back].any()
+    assert not len(tp.template_from_boxes([s.Box((0.2, 0.0, 0.2), (0.4, 0.6, 0.4))], "thùng").rows(0.03)[1])

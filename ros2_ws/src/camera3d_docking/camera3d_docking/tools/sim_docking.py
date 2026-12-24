@@ -5,6 +5,7 @@
   python -m camera3d_docking.tools.sim_docking --runs 10 --law smooth         # so với Park–Kuipers
   python -m camera3d_docking.tools.sim_docking --runs 10 --cam-yaw-error 1    # camera hiệu chuẩn sai 1°
   python -m camera3d_docking.tools.sim_docking --runs 10 --goal-x 0.3 --odom-drift 2
+  python -m camera3d_docking.tools.sim_docking --runs 10 --lidar 3d-16        # lidar thay cho camera
 
 Có mô phỏng: nhiễu depth, camera 10 Hz trễ 0.1 s, động cơ trễ 0.15 s, bánh xe đo sai và odometry trôi
 góc. KHÔNG mô phỏng: rung, trượt bánh khi phanh, sàn gồ ghề, lóa sáng — phải thử trên robot thật.
@@ -35,25 +36,35 @@ def simulate(template, law: str = "pid", scene: str = "clean", obj=(1.8, 0.0, 0.
              latency: float = 0.1, motor_lag: float = 0.15, wheel_error: float = 0.01,
              odom_drift_deg_m: float = 0.5, cam_yaw_error_deg: float = 0.0,
              cam_mount=(0.25, 0.30, 10.0), seed: int = 0, fsm_params=None, pid_params=None,
-             timeout: float = 90.0) -> SimResult:
+             timeout: float = 90.0, lidar: str | None = None) -> SimResult:
     """Chạy một lần docking. ``obj``/``start``: (x, y, yaw rad) của vật và robot trong world;
-    ``cam_mount``: camera ở (x m, cao m, chúc xuống °)."""
+    ``cam_mount``: camera ở (x m, cao m, chúc xuống °). ``lidar``: dùng loại lidar này thay cho camera, ở chỗ gắn của
+    ``cameras.lidar.MOUNTS``; vòng quét bị méo theo đường robot thật sự chạy."""
+    from dataclasses import replace
+
     import numpy as np
 
+    from camera3d_docking.cameras.lidar import SyntheticLidar
     from camera3d_docking.cameras.virtual import SyntheticCamera
     from camera3d_docking.core.calibration import Mount
     from camera3d_docking.core.control import DockingFSM, DockState, FsmParams, path_error
     from camera3d_docking.core.geometry import T_from_xyz_yaw, inv_T, pose2d
+    from camera3d_docking.core.lidar import LidarPipeline
     from camera3d_docking.core.pid import PidController
     from camera3d_docking.core.pipeline import DockingPipeline, OdomBuffer
     from camera3d_docking.core.shapes import PinholeCamera
 
     rng = np.random.default_rng(seed)
-    # 212x120 = ảnh 424x240 lấy mỗi điểm thứ hai, đúng lượng dữ liệu của ``cloud_stride: 2``.
-    cam = SyntheticCamera(obj[0], obj[1], math.degrees(obj[2]), scene=scene, seed=seed,
-                          camera=PinholeCamera.from_hfov(212, 120, 87.0), mount=cam_mount)
-    pipe = DockingPipeline(template, Mount(cam.cam_x, 0.0, cam.cam_h, 0.0, math.degrees(cam.cam_pitch),
-                                           cam_yaw_error_deg), goal)
+    if lidar:
+        cam = SyntheticLidar(lidar, obj[0], obj[1], math.degrees(obj[2]), scene=scene, seed=seed)
+        pipe = LidarPipeline(template, cam.model, replace(cam.mount, yaw_deg=cam_yaw_error_deg), goal=goal)
+        cam_fps, truth = 10.0, OdomBuffer()
+    else:
+        # 212x120 = ảnh 424x240 lấy mỗi điểm thứ hai, đúng lượng dữ liệu của ``cloud_stride: 2``.
+        cam = SyntheticCamera(obj[0], obj[1], math.degrees(obj[2]), scene=scene, seed=seed,
+                              camera=PinholeCamera.from_hfov(212, 120, 87.0), mount=cam_mount)
+        pipe = DockingPipeline(template, Mount(cam.cam_x, 0.0, cam.cam_h, 0.0, math.degrees(cam.cam_pitch),
+                                               cam_yaw_error_deg), goal)
     fsm = DockingFSM(params=fsm_params or FsmParams(),
                      controller=PidController(pid_params) if law == "pid" else None)
     scale = 1.0 + rng.normal(0.0, wheel_error)                   # bánh mòn: đo quãng đường sai vài %
@@ -70,15 +81,21 @@ def simulate(template, law: str = "pid", scene: str = "clean", obj=(1.8, 0.0, 0.
     fsm.start(0.0)
     while t < timeout:
         buf.add(t, *odom)
+        if lidar:
+            truth.add(t, *robot)
         if t >= next_shot:                                       # chụp bây giờ, tới nơi sau ``latency``
-            cam.robot_pose = robot
-            frame = cam.read()
-            frame.stamp = t
+            if lidar:
+                cam.path = truth
+                frame = cam.read(stamp=t)
+            else:
+                cam.robot_pose = robot
+                frame = cam.read()
+                frame.stamp = t
             pending.append((t + latency, frame))
             next_shot += 1.0 / cam_fps
         while pending and pending[0][0] <= t + 1e-9:
             frame = pending.pop(0)[1]
-            pipe.update(frame, buf.at(frame.stamp))
+            pipe.update(frame, buf if lidar else buf.at(frame.stamp))
         fix = pipe.coordinates(odom, t)
         vc, wc = fsm.step(t, fix.goal if fix else None, fix.detection_age if fix else None)
         e = true_error()
@@ -130,6 +147,7 @@ def main(argv=None) -> int:
     ap.add_argument("--odom-drift", type=float, default=0.5, help="odometry trôi góc (°/m)")
     ap.add_argument("--cam-yaw-error", type=float, default=0.0, help="camera hiệu chuẩn sai yaw (°)")
     ap.add_argument("--latency", type=float, default=0.1, help="camera trễ (s)")
+    ap.add_argument("--lidar", choices=["3d-16", "3d-32", "livox", "2d"], help="dùng lidar loại này thay cho camera")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     a = ap.parse_args(argv if argv is not None else sys.argv[1:])
@@ -140,13 +158,14 @@ def main(argv=None) -> int:
         jobs.append((a.template, dict(law=a.law, scene=a.scene, obj=(a.distance, 0.0, 0.0), start=start,
                                       goal=(a.goal_x, 0.0, 0.0), odom_drift_deg_m=a.odom_drift,
                                       cam_yaw_error_deg=a.cam_yaw_error, latency=a.latency,
-                                      seed=a.seed + k)))
+                                      seed=a.seed + k, lidar=a.lidar)))
     if a.runs > 1 and a.jobs > 1:
         with Pool(min(a.jobs, a.runs)) as pool:
             results = pool.map(_job, jobs, chunksize=1)
     else:
         results = [_job(j) for j in jobs]
-    print(f"Luật {a.law}, cảnh {a.scene}. Sai số là vị trí THẬT của robot so với đích.")
+    print(f"Luật {a.law}, cảnh {a.scene}{', lidar ' + a.lidar if a.lidar else ''}. "
+          "Sai số là vị trí THẬT của robot so với đích.")
     print(f"{'xuất phát y, yaw':>18} | {'kết quả':<7} {'thử lại':>7} {'giây':>5} | "
           f"{'còn 0.5 m: ngang, góc':>22} | {'lúc dừng: ngang, dọc, góc':>28}")
     for (_, k), r in zip(jobs, results):

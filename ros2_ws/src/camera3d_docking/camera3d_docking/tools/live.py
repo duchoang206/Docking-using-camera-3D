@@ -7,6 +7,7 @@
   ... --odom-udp 5006               nhận odometry của robot: {"x": m, "y": m, "yaw": rad}
   ... --dock                        chạy cả máy trạng thái docking + PID, gửi kèm v, ω
   ... --record ghi.npz              ghi khung depth để phát lại: --camera replay --file ghi.npz
+  ... --lidar 3d-16                 lidar thay cho camera: lidar ảo, hoặc --file quet.npz | "*.pcd" | quet.csv
   ... --save-pcd cloud.pcd          lưu cloud cuối (trong base_link) để xem / làm template
 
 Mỗi dòng in ra: vật ở đâu so với robot, còn bao xa tới điểm dừng, lệch ngang và lệch góc bao nhiêu.
@@ -45,9 +46,21 @@ def add_camera_args(ap, default: str = "synthetic") -> None:
     ap.add_argument("--stride", type=int, default=2, help="lấy 1/stride số hàng và cột (nhanh hơn)")
 
 
+def add_lidar_args(ap) -> None:
+    from camera3d_docking.core.lidar import MODELS
+
+    ap.add_argument("--lidar", choices=list(MODELS), help="dùng lidar loại này thay cho camera")
+    ap.add_argument("--scans", type=int, default=10, help="lidar: gộp bao nhiêu vòng quét gần nhất")
+
+
 def open_from_args(a):
     from camera3d_docking.cameras import CameraError, open_camera
 
+    if getattr(a, "lidar", None):
+        from camera3d_docking.cameras.lidar import LidarFile, SyntheticLidar
+        from camera3d_docking.core.lidar import MODELS
+
+        return LidarFile(a.file, MODELS[a.lidar]) if a.file else SyntheticLidar(a.lidar)
     options = {k: v for k, v in (("serial", a.serial), ("file", a.file), ("fps", a.fps)) if v}
     if a.size:
         options["width"], options["height"] = a.size
@@ -125,12 +138,14 @@ def main(argv=None) -> int:
     import numpy as np
 
     from camera3d_docking.cameras import CameraError
+    from camera3d_docking.cameras.lidar import MOUNTS, save_scans
     from camera3d_docking.cameras.virtual import save_recording
     from camera3d_docking.core import protocol
     from camera3d_docking.core.calibration import Mount
     from camera3d_docking.core.control import DockingFSM, DockState, FsmParams
     from camera3d_docking.core.fileio import write_pcd
     from camera3d_docking.core.geometry import transform_points
+    from camera3d_docking.core.lidar import MODELS, LidarPipeline
     from camera3d_docking.core.pid import PidController
     from camera3d_docking.core.pipeline import DockingPipeline, OdomBuffer
     from camera3d_docking.core.template import Template, resolve_template
@@ -138,7 +153,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="live", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     add_camera_args(ap)
-    ap.add_argument("--mount", help="file JSON của calibrate_camera (vị trí camera trên robot)")
+    add_lidar_args(ap)
+    ap.add_argument("--mount", help="file JSON của calibrate_camera (vị trí camera hoặc lidar trên robot)")
     ap.add_argument("--goal", type=float, nargs=3, default=[-0.35, 0.0, 0.0],
                     metavar=("X", "Y", "YAW_DEG"), help="base_link dừng ở đâu so với tâm mặt trước vật")
     ap.add_argument("--staging", type=float, default=1.6, help="điểm chuẩn bị cách mặt vật (m)")
@@ -148,29 +164,37 @@ def main(argv=None) -> int:
     ap.add_argument("--serial-out", metavar="CỔNG")
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--odom-udp", type=int, metavar="PORT")
-    ap.add_argument("--record", metavar="FILE.npz", help="ghi tối đa 300 khung cuối")
+    ap.add_argument("--record", metavar="FILE.npz", help="ghi tối đa 300 khung (lidar: 100 vòng) cuối")
     ap.add_argument("--save-pcd", metavar="FILE.pcd")
     ap.add_argument("--frames", type=int, default=0, help="dừng sau N khung (0: tới khi Ctrl+C)")
     a = ap.parse_args(argv if argv is not None else sys.argv[1:])
 
-    mount = load_file("--mount", Mount.load, a.mount) if a.mount else Mount()
+    mount = load_file("--mount", Mount.load, a.mount) if a.mount else MOUNTS[a.lidar] if a.lidar else Mount()
     template = load_file("--template", lambda f: Template.load(resolve_template(f)), a.template)
-    if not a.mount and a.camera != "synthetic":
-        print("[!] Chưa có --mount: đang GIẢ ĐỊNH camera ở x=0.25 z=0.30, chúc 10°. "
-              "Chạy calibrate_camera trước khi tin các tọa độ dưới đây.")
+    if not a.mount and (a.file if a.lidar else a.camera != "synthetic"):
+        print(f"[!] Chưa có --mount: đang GIẢ ĐỊNH {'lidar' if a.lidar else 'camera'} ở x={mount.x} z={mount.z}, "
+              f"chúc {mount.pitch_deg:.0f}°. Phải khai đúng vị trí thật trước khi tin các tọa độ dưới đây.")
     goal = (a.goal[0], a.goal[1], math.radians(a.goal[2]))
-    pipe = DockingPipeline(template, mount, goal, a.staging, a.backward)
+    if a.lidar:
+        try:
+            pipe = LidarPipeline(template, MODELS[a.lidar], mount, a.scans, goal=goal, staging=a.staging,
+                                 backward=a.backward)
+        except ValueError as ex:                  # lidar 2D gắn cao hơn vật
+            print(f"[x] {ex}")
+            return 1
+    else:
+        pipe = DockingPipeline(template, mount, goal, a.staging, a.backward)
     fsm = None
     if a.dock:
         fsm = DockingFSM(params=FsmParams(backward=a.backward),
                          controller=PidController(backward=a.backward))
     odom, use_odom = OdomBuffer(), bool(a.odom_udp or a.serial_out)
-    frames, frame, links = deque(maxlen=300), None, None
+    frames, frame, links = deque(maxlen=100 if a.lidar else 300), None, None
     try:
         with open_from_args(a) as cam:
             links = Links(a.udp, a.serial_out, a.baud, a.odom_udp)
-            print(f"Camera: {cam.name}. Ctrl+C để dừng.")
-            live = a.camera not in ("synthetic", "replay") and not a.file
+            print(f"{'Lidar' if a.lidar else 'Camera'}: {cam.name}. Ctrl+C để dừng.")
+            live = not a.lidar and a.camera not in ("synthetic", "replay") and not a.file
             for n, frame in enumerate(cam):
                 now = time.monotonic() if live else frame.stamp
                 if a.record:
@@ -178,7 +202,10 @@ def main(argv=None) -> int:
                 for o in links.read_odom(now):
                     odom.add(*o)
                 t0 = time.perf_counter()
-                det = pipe.update(frame, odom.at(frame.stamp) if use_odom else None, a.stride)
+                if a.lidar:                       # lidar cần cả đoạn đường trong lúc quét để khử méo
+                    det = pipe.update(frame, odom if use_odom else None)
+                else:
+                    det = pipe.update(frame, odom.at(frame.stamp) if use_odom else None, a.stride)
                 ms = 1000 * (time.perf_counter() - t0)
                 now = time.monotonic() if live else frame.stamp
                 here = odom.at(now) if use_odom else None
@@ -217,7 +244,7 @@ def main(argv=None) -> int:
                 pass                              # chính đường truyền này vừa hỏng
             links.close()
         if frames:
-            save_recording(a.record, frames)
+            (save_scans if a.lidar else save_recording)(a.record, frames)
             print(f"Đã ghi {len(frames)} khung -> {a.record}")
         if a.save_pcd and frame is not None:
             P = frame.cloud().reshape(-1, 3)

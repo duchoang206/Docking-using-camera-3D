@@ -9,6 +9,7 @@ from camera3d_docking.core import geometry as g
 from camera3d_docking.core import shapes as s
 from camera3d_docking.core import synthetic as syn
 from camera3d_docking.core import template as tp
+from camera3d_docking.core.depth import DepthFrame, pixel_rays
 
 
 def box(depth, width, height):
@@ -20,14 +21,20 @@ def estimator(boxes, **meta):
     return e.DockPoseEstimator(tpl, e.EstimatorParams.for_object(tpl))
 
 
-def look(est, boxes, x, y, yaw_deg, seed=0, extra=(), cam_height=0.3, pitch_deg=10.0):
-    """Nhìn ``boxes`` đặt tại (x, y, yaw): (kết quả, sai số dọc mm, ngang mm, góc độ)."""
+def look(est, boxes, x, y, yaw_deg, seed=0, extra=(), cam_height=0.3, pitch_deg=10.0, framed=False, floor=True):
+    """Nhìn ``boxes`` đặt tại (x, y, yaw): (kết quả, sai số dọc mm, ngang mm, góc độ). ``framed``: cho biết giới hạn khung
+    hình, như khi chạy với camera thật. ``floor=False``: sàn quá đen nên không có điểm nào."""
     yaw = math.radians(yaw_deg)
     sc = syn.render_scene([(boxes, x, y, yaw)], extra_boxes=extra, noise=s.DepthNoise(),
                           rng=np.random.default_rng(seed), cam_height=cam_height,
                           cam_pitch=math.radians(pitch_deg))
     est.reset()
-    det = est.process(sc["points_base"], sc["camera_pos_base"])
+    view = None
+    if framed:
+        c, Z = sc["camera"], np.nan_to_num(sc["organized_optical"][..., 2])
+        view = DepthFrame(Z, pixel_rays(c.width, c.height, c.fx, c.fy, c.cx, c.cy), 0.0).view(sc["T_base_optical"])
+    P = sc["points_base"]
+    det = est.process(P if floor else P[P[:, 2] > 0.02], sc["camera_pos_base"], view=view)
     if det.T_base_obj is None:
         return det, 9e9, 9e9, 9e9
     ex, ey, eyaw = g.pose2d(det.T_base_obj)
@@ -66,6 +73,8 @@ def test_box_of_another_width_is_rejected():
         for k, (x, y, yaw) in enumerate(POSES[:2]):
             det, *_ = look(est, box(0.4, width, 0.4), x, y, yaw, seed=k)
             assert det.status != e.Status.OK, (width, x, y, yaw, det.quality)
+            # Hẹp hơn khai báo thì cũng có thể do bị che, do đứng quá gần; chỉ rộng hơn mới là có vật áp sát.
+            assert "sai" in det.message and ("bị che" in det.message) == (width < 0.6), det.message
 
 
 def test_taller_object_is_rejected_unless_things_may_sit_on_top():
@@ -148,3 +157,75 @@ def test_rear_legs_are_never_taken_for_the_front(x, yaw):
     for seed in range(3):
         det, along, *_ = look(estimator(boxes, open_top=False), boxes, x, 0.02, yaw, seed=seed)
         assert det.status != e.Status.OK or along < 20.0, (along, det.quality)
+
+
+@pytest.mark.parametrize("kind", ["legs", "tall", "rack", "pallet"])
+def test_switched_on_inside_the_object_nothing_is_reported_ahead(kind):
+    """Mất điện lúc xe đang nằm trong xe đẩy, kệ hay pallet, rồi bật lại: camera chỉ còn thấy hai chân sau (hàng khối gỗ
+    sau). Nhận đó là hai chân trước thì xe sẽ chạy tiếp tới và đâm vào."""
+    boxes = {"legs": legs(0.9, 0.6, 0.9), "tall": legs(1.0, 0.7, 1.6, leg=0.04), "rack": s.rack_boxes(),
+             "pallet": s.euro_pallet_boxes()}[kind]
+    est = estimator(boxes, open_top=False) if kind in ("legs", "tall") else estimator(boxes)
+    for seed, (x, y, yaw) in enumerate([(-0.33, -0.18, 0.0), (-0.27, 0.13, -9.6), (-0.18, -0.15, 9.8), (-0.11, 0.13, 6.0),
+                                        (0.04, 0.12, -8.5), (0.12, -0.03, 0.0), (0.17, -0.25, -15.0)]):
+        det, along, *_ = look(est, boxes, x, y, yaw, seed=seed, framed=True)
+        assert det.status != e.Status.OK or along < 20.0, (x, y, yaw, along, det.quality)
+
+
+@pytest.mark.parametrize("height, pitch", [(0.3, 10.0), (0.6, 15.0)])
+def test_rays_through_the_rear_posts_mean_it_is_not_there(height, pitch):
+    """Xe nằm trong lòng kệ, chỉ thấy hai cột sau. Nhận đó là hai cột trước thì hai cột sau phải ở xa hơn 82 cm, mà tia nhìn
+    lại đi xuyên qua chỗ đó."""
+    boxes = s.rack_boxes()
+    est = estimator(boxes)
+    for seed, (x, y, yaw) in enumerate([(-0.271, 0.133, -9.58), (-0.107, 0.135, 6.08), (-0.326, -0.185, 0.15)]):
+        det, along, *_ = look(est, boxes, x, y, yaw, seed=seed, framed=True, cam_height=height, pitch_deg=pitch)
+        assert det.status != e.Status.OK or along < 20.0, (x, y, yaw, along, det.quality)
+
+
+@pytest.mark.parametrize("framed", [True, False])
+def test_deck_cut_by_the_image_border_is_not_the_front_edge(framed):
+    """Camera ở ngay trên mép pallet: chỉ thấy mặt trên, còn mép trước ở dưới khung hình. Chỗ mặt trên bị khung hình cắt
+    trông y như mép trước, nên pallet bị báo xa hơn thật 25 đến 45 cm. Node ROS chỉ có đám mây điểm (``framed=False``)."""
+    boxes = s.euro_pallet_boxes()
+    est = estimator(boxes)
+    for seed, (gap, y, yaw) in enumerate([(-0.18, -0.084, 0.2), (-0.10, 0.0, 0.0), (-0.06, 0.05, 2.0), (-0.02, 0.0, 0.0),
+                                          (-0.02, -0.05, 1.0), (0.02, 0.05, -2.0), (0.05, 0.0, 0.0)]):
+        det, along, *_ = look(est, boxes, gap, y, yaw, seed=seed, framed=framed)
+        assert det.status != e.Status.OK or along < 20.0, (gap, y, yaw, along, det.quality)
+
+
+@pytest.mark.parametrize("framed", [True, False])
+def test_pallet_close_ahead_is_still_measured(framed):
+    """Mép trước còn trong hình thì vẫn đo, kể cả khi sàn quá đen nên camera không đo được điểm nào ở sàn."""
+    boxes = s.euro_pallet_boxes()
+    est = estimator(boxes)
+    for seed, (x, y, yaw) in enumerate([(0.40, 0.0, 0.0), (0.50, 0.1, 10.0), (0.60, -0.1, -12.0), (1.2, 0.1, 5.0)]):
+        for floor in (True, False):
+            det, along, across, turn = look(est, boxes, x, y, yaw, seed=seed, framed=framed, floor=floor)
+            assert det.status == e.Status.OK, (x, y, yaw, floor, det.message)
+            assert along < 10.0 and across < 10.0 and turn < 0.8, (along, across, turn)
+
+
+@pytest.mark.parametrize("x", [0.45, 0.40])
+def test_box_being_followed_is_not_swapped_for_its_twin_behind(x):
+    """Đang bám thùng ở sát, hai mép đã ra ngoài khung hình nên chưa tính được lệch ngang. Thùng y hệt ở phía sau thì
+    thấy đủ hai mép: nhảy sang đó là báo còn cách 1,7 m trong khi thùng đang bám chỉ cách vài chục cm."""
+    boxes = box(0.4, 0.8, 0.4)
+    est = estimator(boxes)
+    assert look(est, boxes, 1.0, 0.0, 0.0, seed=1, cam_height=0.8, pitch_deg=25.0)[0].status == e.Status.OK
+    sc = syn.render_scene([(boxes, x, 0.0, 0.0)], extra_boxes=s.place_boxes(boxes, 1.7, 0.0, 0.0), cam_height=0.8,
+                          noise=s.DepthNoise(), rng=np.random.default_rng(2), cam_pitch=math.radians(25.0))
+    det = est.process(sc["points_base"], sc["camera_pos_base"], g.T_from_xyz_yaw(x, 0.0, 0.0, 0.0))
+    assert det.status == e.Status.DEGENERATE and det.mode == "track", (det.status, g.pose2d(det.T_base_obj))
+    assert abs(det.T_base_obj[0, 3] - x) < 0.02
+
+
+def test_cart_close_ahead_is_still_measured():
+    """Thấy đủ bốn chân thì không có gì mơ hồ, đứng gần cũng phải đo."""
+    boxes = legs(0.9, 0.6, 0.9)
+    est = estimator(boxes, open_top=False)
+    for seed, (x, y, yaw) in enumerate([(0.60, 0.0, 0.0), (0.75, 0.1, 10.0), (0.75, -0.1, -12.0), (1.0, 0.1, 5.0)]):
+        det, along, across, turn = look(est, boxes, x, y, yaw, seed=seed, framed=True)
+        assert det.status == e.Status.OK, (x, y, yaw, det.message)
+        assert along < 10.0 and across < 10.0 and turn < 0.8, (along, across, turn)

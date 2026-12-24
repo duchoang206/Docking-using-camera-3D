@@ -84,7 +84,10 @@ class Template:
         return cache[key]
 
     def front_rows(self, z_min: float = -1e9, height: float = 0.02, thickness: float = 0.03):
-        """Mép của mặt trước theo từng hàng cao ``height``: (x mặt trước, mảng (K, 3) gồm z, y_min, y_max)."""
+        """Mép của mặt trước theo từng hàng cao ``height``: (x mặt trước, mảng (K, 3) gồm z, y_min, y_max).
+
+        Mẫu của lidar 2D chỉ có một hàng: mỗi chân, mỗi khối gỗ là một đoạn riêng, xếp từ phải sang trái.
+        """
         cache = self.__dict__.setdefault("_row_cache", {})
         key = round(float(z_min), 4)
         if key not in cache:
@@ -92,11 +95,24 @@ class Template:
             F = self.points[(self.points[:, 0] < x0 + thickness) & (self.points[:, 2] > z_min)]
             rows = []
             for k in np.unique(np.floor(F[:, 2] / height).astype(int)):
-                y = F[np.floor(F[:, 2] / height).astype(int) == k, 1]
-                if len(y) >= 4:
-                    rows.append((k * height, y.min(), y.max()))
+                y = np.sort(F[np.floor(F[:, 2] / height).astype(int) == k, 1])
+                cut = np.flatnonzero(np.diff(y) > 0.04) + 1 if self.planar else []
+                rows += [(k * height, s[0], s[-1]) for s in np.split(y, cut) if len(s) >= 4]
             cache[key] = (x0, np.array(rows).reshape(-1, 3))
         return cache[key]
+
+    @property
+    def planar(self) -> bool:
+        """Mẫu là một lát cắt ngang (lidar 2D)."""
+        lo, hi = self.bounds
+        return bool(hi[2] - lo[2] < 1e-6)
+
+    def seen_from(self, cam_obj, min_cos: float) -> "Template":
+        """Phần mẫu nhìn thấy được từ ``cam_obj`` (frame vật), không kể các mặt nhìn quá xiên."""
+        seen = self.facing_mask(cam_obj, min_cos)
+        if seen.sum() <= 10:
+            return self
+        return Template(self.points[seen], self.normals[seen], name=self.name, meta=self.meta)
 
     def is_flat(self, z_min: float = -1e9) -> bool:
         """Mặt trước không có hốc (thùng, tủ): nhìn thẳng vào thì chỉ hai mép cho biết lệch ngang."""
@@ -109,16 +125,18 @@ class Template:
         Trả (S, hole): S (K, D, 3) gồm K cột (y, z), mỗi cột lấy D độ sâu x; hole (K,) là số thứ
         tự hốc của từng cột (pallet có 2 hốc). Mẫu cách mọi điểm template >= ``clearance``, nên
         nhiễu depth và sai số pose cỡ 1-2 cm không bị tính nhầm là "có vật chắn".
-        Vật không có hốc (tấm phẳng, thùng) -> K = 0. Kết quả được cache theo ``z_min``.
+        Vật không có hốc (tấm phẳng, thùng) -> K = 0. Kết quả được cache.
         """
         from scipy.ndimage import label
 
         cache = self.__dict__.setdefault("_free_cache", {})
-        key = round(float(z_min), 4)
+        key = (round(float(z_min), 4), clearance)
         if key not in cache:
             lo, hi = self.bounds
             ys = np.arange(lo[1] + clearance, hi[1] - clearance + 1e-9, spacing)
             zs = np.arange(max(lo[2], z_min) + 0.01, hi[2] - 0.01 + 1e-9, spacing / 2)
+            if self.planar:
+                zs = hi[2:]                                         # lát cắt của lidar 2D: chỉ có một độ cao
             X = lo[0] + np.asarray(depths, dtype=float)
             Y, Z, XX = np.meshgrid(ys, zs, X, indexing="ij")
             S = np.stack([XX, Y, Z], axis=-1)                       # (ny, nz, D, 3)
@@ -132,6 +150,68 @@ class Template:
                 pick = np.linspace(0, len(S) - 1, max_columns).astype(int)
                 S, hole = S[pick], hole[pick]
             cache[key] = (S, hole)
+        return cache[key]
+
+    def solid_samples(self, z_min: float = -1e9, margin: float = 0.015, tile: float = 0.10, spacing: float = 0.01,
+                      max_points: int = 600):
+        """Điểm nằm hẳn BÊN TRONG mặt trước vật (cách mép ít nhất ``margin``): tia lidar tới đó bắt buộc phải dừng.
+
+        Trả (S, ô): S (K, 3), và số thứ tự ô vuông cạnh ``tile`` chứa từng điểm (một chân xe, một khối gỗ là 1-2 ô).
+        Chỉ lấy mặt quay thẳng về robot: tia đi sát vách xiên của trạm sạc còn đi thêm một đoạn dài mới chạm vách.
+        """
+        cache = self.__dict__.setdefault("_solid_cache", {})
+        key = round(float(z_min), 4)
+        if key not in cache:
+            x = self.points[:, 0]
+            S, cell = _solid_part(self.points[(x < np.percentile(x, 1) + 0.03) & (self.normals[:, 0] < -0.7)],
+                                  z_min, margin, tile, spacing)
+            S, cell = S[:: len(S) // max_points + 1], cell[:: len(S) // max_points + 1]
+            cache[key] = (S, np.unique(cell, axis=0, return_inverse=True)[1].ravel())
+        return cache[key]
+
+    def rows(self, z_min: float = -1e9, max_points: int = 600, least: float = 0.15):
+        """Mọi HÀNG mặt quay thẳng về robot: hai chân trước, hai chân sau; hàng khối gỗ đầu, giữa, cuối.
+
+        Trả (S, D, U, V). S (K, 3): điểm nằm hẳn bên trong các mặt đó. D (M, 3): dời đi bao nhiêu thì mặt trước trùng
+        vào một phần khác của chính vật (xe đẩy: chân trước vào chân sau, chân trái vào chân phải; thùng: không có).
+        U, V (M, K) bool: dời xuôi, dời ngược như vậy thì điểm nào của S không trùng vào đâu cả.
+        """
+        from scipy.ndimage import maximum_filter1d
+        from scipy.spatial import cKDTree
+
+        cache = self.__dict__.setdefault("_rows_cache", {})
+        key = round(float(z_min), 4)
+        if key not in cache:
+            F = self.points[(self.normals[:, 0] < -0.9) & (self.points[:, 2] >= z_min)]
+            F = F[np.argsort(F[:, 0], kind="stable")]
+            parts = [(R, _solid_part(R, z_min, step=0.0025 if self.planar else 0.01)[0])
+                     for R in np.split(F, np.flatnonzero(np.diff(F[:, 0]) > 0.02) + 1)]
+            parts = [(R, S) for R, S in parts if len(S)]
+            S, D = np.vstack([np.zeros((0, 3))] + [S for _, S in parts]), []
+            S = S[:: len(S) // max_points + 1]
+            for R, _ in parts:
+                (y, lo), hi = F.min(axis=0)[1:], F.max(axis=0)[1:]
+                Y, Z = np.meshgrid(np.arange(y - 0.02, hi[0] + 0.025, 0.01), np.arange(lo, hi[1] + 1e-6, 0.01))
+                solid = cKDTree(R[:, 1:]).query(np.stack([Y, Z], axis=-1))[0] <= 0.009      # (cao, ngang) có mặt vật
+                rise, fall = solid[:, 1:] & ~solid[:, :-1], solid[:, :-1] & ~solid[:, 1:]
+                if not D:
+                    first = solid, rise, fall
+                    D = [np.zeros((0, 3))]
+                # Dời hàng đầu sang ngang từng cm: bao nhiêu phần mặt, bao nhiêu mép trái và phải trùng vào hàng này.
+                area, up, down = (sum(np.correlate(maximum_filter1d(q.astype(float), w), p.astype(float), "full")
+                                      for p, q in zip(P, Q))
+                                  for P, Q, w in zip(first, (solid, rise, fall), (1, 3, 3)))
+                edges = np.r_[0.0, (up + down) / (first[1].sum() + first[2].sum()), 0.0]
+                top = np.flatnonzero((edges >= maximum_filter1d(edges, 7) - 1e-9) & (edges > 0.2)
+                                     & (area / first[0].sum() > least))
+                dy = 0.01 * (np.array([k.mean() for k in np.split(top, np.flatnonzero(np.diff(top) > 1) + 1) if len(k)])
+                             - (Y.shape[1] - 1))
+                dx = float(np.median(R[:, 0]) - np.median(parts[0][0][:, 0]))
+                D.append(np.c_[np.full(len(dy), dx), dy, np.zeros(len(dy))][(dx > 0.0) | (np.abs(dy) > 0.15)])
+            D, flat = np.vstack(D or [np.zeros((0, 3))]), (1 / 3, 1.0, 1.0)      # hai hàng cách nhau dưới 6 cm là một
+            U, V = (np.array([~np.isfinite(cKDTree(F * flat).query((S + k * d) * flat, distance_upper_bound=0.02)[0])
+                              for d in D], dtype=bool).reshape(len(D), len(S)) for k in (1, -1))
+            cache[key] = S, D, U, V
         return cache[key]
 
     def save(self, path) -> None:
@@ -156,6 +236,26 @@ class Template:
         with np.load(path, allow_pickle=False) as data:
             return cls(data["points"], data["normals"], name=str(data["name"]),
                        meta=json.loads(str(data["meta"])))
+
+
+def _solid_part(F, z_min: float, margin: float = 0.015, tile: float = 0.10, spacing: float = 0.01, step: float = 0.01):
+    """Lưới điểm (cách nhau ``step``) nằm trong mảng mặt phẳng ``F`` quay về robot, cách mép ít nhất ``margin``.
+
+    Trả (điểm, số thứ tự ô vuông cạnh ``tile`` theo ngang và đứng). ``spacing``: khoảng cách giữa các điểm của ``F``.
+    """
+    from scipy.ndimage import distance_transform_edt
+    from scipy.spatial import cKDTree
+
+    planar = len(F) > 2 and np.ptp(F[:, 2]) < 1e-6                              # lát cắt của lidar 2D
+    if len(F) < 10 and not planar:
+        return np.zeros((0, 3)), np.zeros((0, 2), dtype=int)
+    lo, hi, reach = F.min(axis=0)[1:], F.max(axis=0)[1:], 0.9 * spacing
+    g = [np.arange(a - 2 * spacing, b + 2.5 * spacing, step) for a, b in zip(lo, hi)]
+    G = np.stack(np.meshgrid(g[0], lo[1:] if planar else g[1], indexing="ij"), axis=-1)
+    d, near = cKDTree(F[:, 1:]).query(G)
+    inside = distance_transform_edt(d <= reach) * step - reach                  # cách mép mặt đó bao xa
+    k = (inside >= margin) & (G[..., 1] >= z_min)
+    return np.c_[F[near[k], 0], G[k]], np.floor((G[k] - np.maximum(lo, [lo[0], z_min])) / tile).astype(int)
 
 
 def _merge(points, normals, spacing):

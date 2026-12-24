@@ -5,11 +5,28 @@ Chạy trên CHÍNH máy tính của robot để biết có đủ nhanh không:
     ros2 run camera3d_docking benchmark --quick    # nhanh
     ros2 run camera3d_docking benchmark --scene row_load   # pallet chở hàng, kẹp giữa hai chồng hàng
     ros2 run camera3d_docking benchmark --scene solid      # KHÔNG có vật, chỉ có thùng đặc cùng cỡ
+    ros2 run camera3d_docking benchmark --lidar 3d-16      # lidar thay cho camera (3d-16, 3d-32, livox, 2d)
 """
 from __future__ import annotations
 
 import argparse
 import sys
+
+
+def lidar_trial(pipe, lidar, scans: int = 10):
+    """Lidar đứng yên quét ``scans`` vòng: (kết quả ở vòng cuối, ms của vòng đầu, ms mỗi vòng về sau)."""
+    import time
+
+    import numpy as np
+
+    pipe.reset()
+    ms = []
+    for _ in range(scans):
+        frame = lidar.read()
+        t0 = time.perf_counter()
+        det = pipe.update(frame)
+        ms.append(1000 * (time.perf_counter() - t0))
+    return det, ms[0], float(np.median(ms[1:]))
 
 
 def main(argv=None) -> int:
@@ -20,11 +37,13 @@ def main(argv=None) -> int:
 
     import numpy as np
 
+    from camera3d_docking.cameras.lidar import MOUNTS, ROOM, SyntheticLidar
     from camera3d_docking.core import estimator as est_mod
     from camera3d_docking.core import geometry as g
     from camera3d_docking.core import shapes as s
     from camera3d_docking.core import synthetic as syn
     from camera3d_docking.core import template as tp
+    from camera3d_docking.core.lidar import MODELS, LidarPipeline
 
     ap = argparse.ArgumentParser(description="Benchmark ước lượng pose docking")
     ap.add_argument("--quick", action="store_true", help="ít kịch bản hơn")
@@ -32,14 +51,16 @@ def main(argv=None) -> int:
     ap.add_argument("--scene", default="clean",
                     choices=["clean", "wall", "load", "row", "row_load", "solid"],
                     help="vật xung quanh; solid = thay vật bằng thùng đặc cùng cỡ (phải bị từ chối)")
-    ap.add_argument("--noise-quad", type=float, default=0.002, help="σ(z)=0.001+q·z² (m)")
+    ap.add_argument("--lidar", choices=list(MODELS), help="dùng lidar loại này thay cho camera, gộp 10 vòng quét")
+    ap.add_argument("--noise-quad", type=float, default=0.002, help="camera: σ(z)=0.001+q·z² (m)")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args(argv if argv is not None else sys.argv[1:])
 
     boxes = {"pallet": s.euro_pallet_boxes, "rack": s.rack_boxes, "vdock": s.v_dock_boxes}[args.object]()
     t0 = time.perf_counter()
     tpl = tp.template_from_boxes(boxes, args.object)
-    est = est_mod.DockPoseEstimator(tpl, est_mod.EstimatorParams())
+    est = (LidarPipeline(tpl, MODELS[args.lidar], MOUNTS[args.lidar]) if args.lidar
+           else est_mod.DockPoseEstimator(tpl, est_mod.EstimatorParams()))
     print(f"Khởi tạo template ({len(tpl.points)} điểm) + estimator: {time.perf_counter() - t0:.2f} s")
 
     dims = {"depth": float(tpl.points[:, 0].max()), "width": float(np.ptp(tpl.points[:, 1])),
@@ -61,21 +82,27 @@ def main(argv=None) -> int:
             for lat in lats:
                 extra = ([] if solid
                          else syn.warehouse_clutter(args.scene, d, lat, np.radians(yaw), **dims))
-                sc = syn.render_scene([(block if solid else boxes, d, lat, np.radians(yaw))],
-                                      extra_boxes=extra, noise=noise, rng=rng)
-                est.reset()
-                det = est.process(sc["points_base"], sc["camera_pos_base"])
-                prior = g.T_from_xyz_yaw(d + 0.02, lat - 0.02, 0.0, np.radians(yaw + 1.0))
-                det_t = est.process(sc["points_base"], sc["camera_pos_base"], prior_T_base_obj=prior)
+                seen = block if solid else boxes
+                if args.lidar:
+                    lidar = SyntheticLidar(args.lidar, d, lat, yaw, boxes=seen, seed=int(rng.integers(1 << 30)))
+                    lidar.extra = extra + ROOM
+                    det, search, track = lidar_trial(est, lidar)
+                else:
+                    sc = syn.render_scene([(seen, d, lat, np.radians(yaw))], extra_boxes=extra, noise=noise, rng=rng)
+                    est.reset()
+                    det = est.process(sc["points_base"], sc["camera_pos_base"])
+                    prior = g.T_from_xyz_yaw(d + 0.02, lat - 0.02, 0.0, np.radians(yaw + 1.0))
+                    det_t = est.process(sc["points_base"], sc["camera_pos_base"], prior_T_base_obj=prior)
+                    search, track = det.timings["total"], det_t.timings["total"]
                 if det.T_base_obj is not None:
                     x, y, t = g.pose2d(det.T_base_obj)
                     dp = 100 * np.hypot(x - d, y - lat)
                     dy = abs(np.degrees(g.wrap_angle(t - np.radians(yaw))))
                 else:
                     dp, dy = float("nan"), float("nan")
-                rows.append((det.status.value, dp, dy, det.timings["total"], det_t.timings["total"]))
+                rows.append((det.status.value, dp, dy, search, track))
                 print(f"{d:5.2f} {lat:5.2f} {yaw:5d} | {det.status.value:<11} {dp:8.2f} {dy:7.2f} "
-                      f"| {det.timings['total']:7.1f} {det_t.timings['total']:7.1f}")
+                      f"| {search:7.1f} {track:7.1f}")
     ok = [r for r in rows if r[0] == "OK"]
     print("-" * 64)
     wrong = [r for r in ok if solid or r[1] > 2.0 or r[2] > 2.0]
@@ -86,7 +113,7 @@ def main(argv=None) -> int:
         print(f"Sai số vị trí : trung vị {np.median(dp):.2f} cm, P95 {np.percentile(dp, 95):.2f} cm")
         print(f"Sai số hướng  : trung vị {np.median(dy):.2f}°,  P95 {np.percentile(dy, 95):.2f}°")
     print(f"Thời gian     : tìm kiếm TB {np.mean([r[3] for r in rows]):.1f} ms, "
-          f"bám TB {np.mean([r[4] for r in rows]):.1f} ms / khung")
+          f"bám TB {np.mean([r[4] for r in rows]):.1f} ms / {'vòng quét' if args.lidar else 'khung'}")
     return 0
 
 

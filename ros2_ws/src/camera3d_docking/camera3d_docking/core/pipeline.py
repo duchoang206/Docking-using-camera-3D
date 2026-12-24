@@ -87,15 +87,17 @@ class DockingPipeline:
     def __init__(self, template, mount: Mount, goal=(-0.35, 0.0, 0.0), staging: float = 1.6,
                  backward: bool = False, params: EstimatorParams | None = None,
                  kf: StaticPoseKF | None = None, r_min=(0.005, 0.005, math.radians(0.3)),
-                 hold: float = 1.0):
+                 hold: float = 1.0, rear: bool | None = None):
         """``goal``: (x, y, yaw) của base_link trong frame vật khi đã dock (gốc = tâm mặt trước, +x vào
         trong). ``staging``: điểm chuẩn bị cách mặt vật bao xa (m). ``backward``: lùi vào.
-        ``hold``: mất dấu quá lâu (s) mà không phải do vào vùng mù thì thôi trả tọa độ."""
+        ``hold``: mất dấu quá lâu (s) mà không phải do vào vùng mù thì thôi trả tọa độ.
+        ``rear``: tìm vật ở phía sau xe; bỏ trống: theo hướng nhìn của camera."""
         self.estimator = DockPoseEstimator(template, params)
         self.hold = hold
         self.T_base_opt = mount.T_base_optical()
-        # Camera nhìn ra sau: chạy estimator trong frame quay 180° để vật vẫn ở "phía trước".
-        rear = math.cos(math.radians(mount.yaw_deg)) < 0.0
+        # Nhìn ra sau: chạy estimator trong frame quay 180° để vật vẫn ở "phía trước".
+        if rear is None:
+            rear = math.cos(math.radians(mount.yaw_deg)) < 0.0
         self.T_base_est = T_from_xyz_yaw(0.0, 0.0, 0.0, math.pi if rear else 0.0)
         self.T_est_opt = inv_T(self.T_base_est) @ self.T_base_opt
         turn = math.pi if backward else 0.0

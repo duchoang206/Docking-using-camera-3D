@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 from .cloud import finite_points, fit_plane_ransac
-from .geometry import (R_LINK_FROM_OPTICAL, T_from_xyz_rpy, T_from_xyz_yaw, inv_T, make_T, pose2d,
+from .geometry import (R_LINK_FROM_OPTICAL, T_from_xyz_rpy, T_from_xyz_yaw, inv_T, make_T, pose2d, rpy_from_R,
                        transform_points)
 
 
@@ -30,6 +30,11 @@ class Mount:
     roll_deg: float = 0.0
     pitch_deg: float = 10.0
     yaw_deg: float = 0.0
+
+    @classmethod
+    def from_T(cls, T) -> "Mount":
+        """Từ ma trận 4x4 (vd TF của ROS), ngược với ``T_base_link``."""
+        return cls(*(float(v) for v in T[:3, 3]), *(math.degrees(a) for a in rpy_from_R(T[:3, :3])))
 
     def T_base_link(self) -> np.ndarray:
         r, p, w = np.radians([self.roll_deg, self.pitch_deg, self.yaw_deg])
@@ -110,10 +115,21 @@ def calibrate(clouds_optical, estimator, object_pose):
         if det.status.value != "OK":
             skipped.append(f"{det.status.value}: {det.message}")
             continue
-        T_tmp_obj = T_from_xyz_yaw(*pose2d(det.T_base_obj)[:2], 0.0, pose2d(det.T_base_obj)[2])
-        x, y, yaw = pose2d(T_from_xyz_yaw(object_pose[0], object_pose[1], 0.0, object_pose[2])
-                           @ inv_T(T_tmp_obj))
-        rows.append((x, y, h, math.degrees(roll), math.degrees(pitch), yaw))
+        rows.append(seat(object_pose, det.T_base_obj, floor))
+    return average(rows, skipped)
+
+
+def seat(object_pose, T_tmp_obj, floor) -> tuple:
+    """(x, y, z, roll, pitch, yaw) của cảm biến trong base_link: vật thật ở ``object_pose``, còn cảm biến thấy nó ở
+    ``T_tmp_obj`` trong hệ nằm trên sàn, ngay dưới cảm biến."""
+    seen = pose2d(T_tmp_obj)
+    x, y, yaw = pose2d(T_from_xyz_yaw(object_pose[0], object_pose[1], 0.0, object_pose[2])
+                       @ inv_T(T_from_xyz_yaw(seen[0], seen[1], 0.0, seen[2])))
+    return x, y, floor[2], math.degrees(floor[0]), math.degrees(floor[1]), yaw
+
+
+def average(rows, skipped):
+    """Trung bình các lần đo của ``seat``: (Mount, độ lệch chuẩn từng tham số, ``skipped``)."""
     if not rows:
         return None, None, skipped
     A = np.array(rows)

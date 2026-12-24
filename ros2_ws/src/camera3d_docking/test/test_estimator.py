@@ -150,8 +150,10 @@ def test_estimator_rejects_rack_posing_as_pallet(est):
         assert det.status != e.Status.OK, det.quality
 
 
-def test_estimator_rejects_pallet_wider_than_template(tpl):
-    """Pallet thật rộng 0.9-1.0 m, mẫu 0.8 m: vẫn khớp đẹp nhưng mẫu có thể nằm lệch hẳn sang một bên."""
+def test_estimator_rejects_pallet_wider_than_template(tpl, monkeypatch):
+    """Pallet thật rộng 0.9-1.0 m, mẫu 0.8 m: vẫn khớp đẹp nhưng mẫu có thể nằm lệch hẳn sang một bên. Tắt câu hỏi tia đi
+    xuyên qua (nó cũng chặn được việc này ở lần nhìn đầu) để chắc rằng riêng việc so bề rộng đã đủ chặn."""
+    monkeypatch.setattr(e.DockPoseEstimator, "_one_row_off", lambda *_: False)
     worst = {}
     for limit in (0.05, 9.0):
         est = e.DockPoseEstimator(tpl, e.EstimatorParams(quality=e.QualityParams(max_extra_width=limit)))

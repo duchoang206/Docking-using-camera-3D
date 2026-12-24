@@ -66,3 +66,10 @@ def test_mount_json_roundtrip_and_ros_command(tmp_path):
     assert "--pitch 0.17453" in m.ros_command() and "--child-frame-id camera_link" in m.ros_command()
     assert np.allclose(cal.Mount(0.2, 0.0, 0.3, 0.0, 10.0).T_base_optical(),
                        s.camera_mount(0.2, 0.3, math.radians(10.0)))
+
+
+@pytest.mark.parametrize("mount", [cal.Mount(0.25, -0.1, 0.4, 2.0, 20.0, -30.0),
+                                   cal.Mount(0.0, 0.0, 0.06, 180.0, 0.0, 90.0)])
+def test_mount_from_a_transform(mount):
+    """TF của ROS -> Mount -> đúng lại ma trận đó, kể cả lidar treo ngược."""
+    np.testing.assert_allclose(cal.Mount.from_T(mount.T_base_link()).T_base_link(), mount.T_base_link(), atol=1e-9)

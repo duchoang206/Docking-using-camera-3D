@@ -32,6 +32,7 @@ def capture_time(age: float) -> float:
 
 class DepthCamera:
     name = "camera"                  # để in ra màn hình; lớp con nên gán tên máy và số serial
+    model = None                     # lidar: ``LidarModel`` của nó, và ``read()`` trả ``LidarFrame``
 
     def read(self, timeout: float = 2.0) -> DepthFrame | None:
         """Khung MỚI NHẤT; None khi hết dữ liệu (phát lại file). Mất kết nối -> CameraError."""

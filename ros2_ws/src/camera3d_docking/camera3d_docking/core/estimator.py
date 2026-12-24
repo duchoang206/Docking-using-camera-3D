@@ -16,7 +16,8 @@ import numpy as np
 
 from .cloud import crop_box_mask, finite_points, fit_plane_ransac, leveling_transform, voxel_downsample
 from .geometry import T_from_xyz_yaw, inv_T, make_T, pose2d, so3_exp, transform_points, wrap_angle
-from .registration import IcpParams, NearestTemplateGrid, icp_point_to_plane
+from .rays import RayView
+from .registration import IcpParams, NearestTemplateGrid, front_support, icp_point_to_plane, ray_stops
 from .search import CorrelativeSearch, SearchParams
 
 
@@ -44,6 +45,8 @@ class QualityParams:
     min_front: float = 0.25                # tỷ lệ mặt trước vật phải thấy được (đo: đúng >= 0.41, sai 0)
     max_extra_width: float = 0.05          # mặt trước vật thật được dài hơn mẫu bao nhiêu (m)
     max_extra_height: float = 9.0          # ... được cao hơn mẫu bao nhiêu; pallet luôn có hàng ở trên
+    max_pierced: float = 0.12              # lidar: tỷ lệ mặt trước được phép có tia đi xuyên qua. Đo: đúng vật 0,
+                                           # nhầm vật 0.17-0.53
     ambiguity_ratio: float = 0.9
     ambiguity_dist: float = 0.05
     ambiguity_yaw_deg: float = 3.0
@@ -69,6 +72,9 @@ class EstimatorParams:
     floor_update_every: int = 1            # cập nhật cân bằng sàn mỗi N khung
     nn_grid: bool = True                   # lưới tra cứu tương ứng (nhanh trên CPU yếu)
     nn_resolution: float = 0.01
+    min_range: float = 0.0                 # cảm biến không đo được gần hơn mức này (m; lidar: 0.1-0.5)
+    wide_view: bool = False                # lidar quét quá nửa vòng: chỗ không có điểm là trống, không phải mép ảnh
+    up: tuple | None = None                # lidar: trục quay của nó trong base frame; góc cao thấp tính từ trục này
     search: SearchParams = field(default_factory=SearchParams)
     icp: IcpParams = field(default_factory=IcpParams)
     quality: QualityParams = field(default_factory=QualityParams)
@@ -130,9 +136,10 @@ class DockPoseEstimator:
                                        margin=max(p.icp.max_corr_dists) + 0.05)
                    if p.nn_grid else None)
         self._front = template.front_points(p.icp.coverage_min_z)
+        self._only_front = template.planar or template.is_flat(p.icp.coverage_min_z)
         self.size = np.ptp(template.points, axis=0)      # (sâu, rộng, cao) của vật
         self._rng = np.random.default_rng(0)
-        self.last_scene = self._fov = self._misses = None
+        self.last_scene = self._fov = self._misses = self._ends = None
         self.reset()
 
     def front_distance(self, camera_pos_base, T_base_obj) -> float:
@@ -155,12 +162,19 @@ class DockPoseEstimator:
         T_obj_base = inv_T(T_base_obj)
         cam = transform_points(T_obj_base, np.reshape(camera_pos_base, (1, 3)))[0]
 
+        up = (0.0, 0.0, 1.0) if self.params.up is None else T_obj_base[:3, :3] @ np.asarray(self.params.up)
+
         def angles(A):                            # (ngang, đứng) nhìn từ camera, so với hướng tiến vào
             d = transform_points(T_obj_base, A) - cam
-            return np.c_[np.arctan2(d[:, 1], d[:, 0]), np.arctan2(d[:, 2], np.hypot(d[:, 0], d[:, 1]))]
+            rise = d @ up
+            return np.c_[np.arctan2(d[:, 1], d[:, 0]),
+                         np.arctan2(rise, np.sqrt(np.maximum((d * d).sum(axis=1) - rise * rise, 0.0)))]
 
         view, a = angles(P[:: max(1, len(P) // 5000)]), angles(F)
-        seen = ((a >= view.min(axis=0)) & (a <= view.max(axis=0))).all(axis=1)
+        lo, hi = view.min(axis=0), view.max(axis=0)
+        inside = (a >= lo) & (a <= hi)
+        seen = inside.all(axis=1) if hi[1] - lo[1] > 1e-3 else inside[:, 0]       # lidar 2D: mọi tia cùng độ cao
+        seen &= np.linalg.norm(F - np.reshape(camera_pos_base, (1, 3)), axis=1) > self.params.min_range
         seen &= crop_box_mask(F, self.params.roi_min, self.params.roi_max)
         return float(seen.mean()) >= min_visible
 
@@ -177,6 +191,7 @@ class DockPoseEstimator:
         self._lev = np.zeros(3)          # (rx, ry, dz): phép quay nghiêng nhỏ nhất + dịch z
         self._lev_valid = self._lev_fresh = False
         self._frame = 0
+        self._known = False              # vật đang bám đã từng đạt đủ mọi điều kiện
 
     @property
     def leveling_T(self) -> np.ndarray:
@@ -235,8 +250,10 @@ class DockPoseEstimator:
         return Q.astype(np.float64)
 
     # ------------------------------------------------------------------ đánh giá
-    def _judge(self, r, need_front: bool = True):
-        """``need_front=False``: đang bám ở cự ly mù, mặt trước vật đã ra khỏi ảnh."""
+    def _judge(self, r, need_front: bool = True, known: bool = False):
+        """``need_front=False``: đang bám ở cự ly mù, mặt trước vật đã ra khỏi ảnh. ``known``: lidar đang bám đúng vật
+        đã từng đạt đủ điều kiện. Vào gần thì tia không còn chui vào hốc, khe hở với hàng kề nhìn xiên cũng không tách
+        được nữa: những điều đã biết từ xa thì không hỏi lại."""
         q = self.params.quality
         # Chỉ bỏ qua phần ngoài khung hình khi còn thấy mặt trước. Mặt trước đã ra khỏi ảnh thì vài mẩu còn sót
         # khớp vào đâu cũng đẹp, nên phải đòi thấy đủ cả vật.
@@ -247,16 +264,25 @@ class DockPoseEstimator:
         if r.blocked > q.max_blocked:
             return Status.BLOCKED, (f"Chỗ phải trống (hốc càng) bị chắn {100 * r.blocked:.0f}% — "
                                     "thùng đặc hoặc có vật trong hốc")
+        if r.unknown_hole and not known:
+            return Status.LOW_QUALITY, ("Quá ít tia lidar đi vào hốc nên không biết hốc có trống không — đứng cách "
+                                        "vật 1 đến 2 m, gộp thêm vòng quét, hoặc đổi độ cao lidar")
+        if need_front and r.pierced > q.max_pierced:
+            return Status.LOW_QUALITY, (f"Tia lidar đi xuyên qua {100 * r.pierced:.0f}% chỗ đáng lẽ là mặt trước vật — "
+                                        "vật khác, hoặc khai báo sai kích thước")
         if need_front and r.front < q.min_front:
             return Status.LOW_QUALITY, (f"Chỉ thấy {100 * r.front:.0f}% mặt trước vật — bị che, hoặc "
                                         "đang khớp nhầm vào vật khác")
-        if need_front and r.extra_width > q.max_extra_width:
+        sizing = need_front and not known
+        if sizing and r.extra_width > q.max_extra_width:
             return Status.LOW_QUALITY, (f"Mặt trước vật dài hơn mẫu {100 * r.extra_width:.0f} cm — sai "
                                         "mẫu (đo lại bề rộng vật), hoặc có vật khác áp sát")
-        if need_front and abs(r.width_error) > q.max_extra_width:
+        # Vị trí lấy từ hai mép (``edges``) thì bề rộng luôn phải đúng, nếu không đó là mép của vật bên cạnh.
+        if abs(r.width_error) > q.max_extra_width and (r.edges or sizing):
             wide = np.ptp(self._front[:, 1])
+            why = "có vật khác áp sát" if r.width_error > 0 else "bị che một bên, hoặc đứng quá gần"
             return Status.LOW_QUALITY, (f"Vật trước mặt rộng {100 * (wide + r.width_error):.0f} cm, khai báo "
-                                        f"{100 * wide:.0f} cm — sai kích thước, hoặc có vật khác áp sát")
+                                        f"{100 * wide:.0f} cm — sai kích thước, hoặc {why}")
         if need_front and r.extra_height > q.max_extra_height:
             return Status.LOW_QUALITY, (f"Vật trước mặt cao hơn khai báo {100 * r.extra_height:.0f} cm — sai "
                                         "kích thước hoặc là vật khác")
@@ -277,7 +303,7 @@ class DockPoseEstimator:
     def _right_size(self, r) -> bool:
         """Thấy mặt trước vật, và nó không rộng/cao hơn khai báo (tường, tủ lớn cũng khớp được thùng nhỏ)."""
         q = self.params.quality
-        return (r.front >= q.min_front and r.extra_width <= q.max_extra_width
+        return (r.front >= q.min_front and r.pierced <= q.max_pierced and r.extra_width <= q.max_extra_width
                 and r.extra_height <= q.max_extra_height and abs(r.width_error) <= q.max_extra_width)
 
     def _part_of_another(self, r, results) -> bool:
@@ -290,6 +316,55 @@ class DockPoseEstimator:
         return any(o is not r and o.inlier_ratio >= self.params.quality.min_inlier_ratio
                    and o.matched.sum() > 1.2 * n and (o.matched & r.matched).sum() > 0.7 * n
                    and self._distinct(o.T_base_obj, r.T_base_obj) for o in results)
+
+    def _deck_cut_by_view(self, r, cam, points_base, camera_pos_base) -> bool:
+        """Camera nhìn từ trên xuống vật thấp mà ngay trước mép trước (5 cm) đã ra ngoài khung hình: không biết đó là
+        mép trước thật hay là chỗ mặt trên bị khung hình cắt ngang. Pallet ở ngay dưới camera thì báo xa hơn 25-45 cm.
+        Mép dưới khung hình suy từ chính đám mây điểm (theo từng 3° ngang), nên node ROS cũng dùng được."""
+        top = self._front[self._front[:, 2] > self._front[:, 2].max(initial=0.0) - 0.02]
+        P = finite_points(points_base)
+        P = P[:: max(1, len(P) // 50_000)]
+
+        def look(Q, eye):                         # (ô 3° ngang, độ dốc nhìn xuống) từ camera
+            x, y, z = (np.asarray(Q, dtype=float) - np.reshape(eye, (1, 3))).T
+            return (np.degrees(np.arctan2(y, x)) // 3).astype(int) % 120, -z / np.maximum(np.hypot(x, y), 1e-6)
+
+        lowest = np.full(120, -np.inf)
+        np.maximum.at(lowest, *look(P, camera_pos_base))
+        way, slope = look(transform_points(r.T_base_obj, top - (0.05, 0.0, 0.0)), cam)
+        known = np.isfinite(lowest[way])
+        way, slope = way[known], slope[known]
+        return len(way) > 0 and slope.min() > 0.0 and float(np.mean(slope > lowest[way])) > 0.5
+
+    def _one_row_off(self, r, eye, ends) -> bool:
+        """Dời vật đi đúng một hàng chân thì không tia nào phản đối, mà cũng không gì chỉ hợp với chỗ này.
+
+        Vừa bật lên thì xe đẩy đã ở sát, hoặc robot đang nằm trong lòng nó: chân trước ngoài tầm nhìn, hai chân sau khớp
+        vào mẫu đẹp y như hai chân trước, nên xe đẩy bị báo ở xa hơn thật đúng 85 cm. Chỉ thấy một chân thì lệch ngang
+        cũng nhầm như vậy. ``eye``: chỗ đặt cảm biến; ``ends``: tia đi sát từng điểm dừng ở đâu (``RayView.ends``).
+        """
+        S, moves, only_here, only_there = self.template.rows(self.params.icp.coverage_min_z)
+        if not len(moves):
+            return False
+        T_obj_base, front = inv_T(r.T_base_obj), S[:, 0] < S[:, 0].min() + 0.03
+        seen = transform_points(T_obj_base, self.last_scene[r.matched])
+        eye = transform_points(T_obj_base, np.reshape(eye, (1, 3)))[0]
+        stop, through = ray_stops(S, ends, r.T_base_obj)
+        if through.sum() > max(8, 0.15 * (stop | through).sum()):
+            return True                                  # nhìn xuyên qua chỗ đáng lẽ là chân sau (đúng chỗ: dưới 5%)
+        for d, here, there in zip(moves, only_here, only_there):
+            if stop[here].sum() > max(4, through[here].sum()):
+                continue                                 # có tia dừng ở phần chỉ chỗ này mới có
+            x, *yz = eye + d
+            if x > 0.0 and np.abs(S[front, 1:] - yz).max(axis=1).min() < 0.03:
+                continue                                 # chỗ kia thì robot đang ở trong lòng vật, sau một mặt đặc
+            s, t = ray_stops(S, ends, r.T_base_obj @ make_T(np.eye(3), -d))
+            if t.sum() > max(4, 0.25 * (s | t).sum()) or t[front].sum() > max(8, s[front].sum()):
+                continue                                 # tia đi xuyên qua vật nếu vật ở chỗ kia
+            if s[there].sum() <= 4 and np.mean(self.template.kdtree().query(seen + d)[0] > 0.03) > 0.1:
+                continue                                 # vách xiên, hông vật chỉ khớp ở chỗ này
+            return True
+        return False
 
     def _distinct(self, Ta, Tb) -> bool:
         q = self.params.quality
@@ -310,12 +385,13 @@ class DockPoseEstimator:
         return {"coverage": r.coverage, "inlier_ratio": r.inlier_ratio, "rmse": r.rmse,
                 "sigma_xy": r.sigma_xy, "sigma_yaw_deg": math.degrees(r.sigma_yaw),
                 "observability": r.observability, "blocked": r.blocked, "front": r.front,
-                "extra_width": r.extra_width, "extra_height": r.extra_height, "edges": r.edges,
+                "extra_width": r.extra_width, "extra_height": r.extra_height, "edges": r.edges, "pierced": r.pierced,
                 "score": r.score, "iterations": r.iterations}
 
     def _icp(self, S, T0, cam):
         return icp_point_to_plane(S, self.template, T0, self.params.icp, nn=self.nn,
-                                  camera_pos_base=cam, dense=self._dense, fov=self._fov, misses=self._misses)
+                                  camera_pos_base=cam, dense=self._dense, fov=self._fov, misses=self._misses,
+                                  ends=self._ends)
 
     # ------------------------------------------------------------------ xử lý 1 khung
     def process(self, points_base, camera_pos_base=None, prior_T_base_obj=None,
@@ -323,13 +399,23 @@ class DockPoseEstimator:
         """``search=False``: chỉ bám quanh ``prior``, không tìm lại (xem ``front_in_view``).
 
         ``view`` (``DepthFrame.view``): biết giới hạn khung hình thì vật cao đứng gần, đỉnh ở ngoài ảnh, vẫn đo được.
+        Lidar (``LidarFrame.view``) còn cho biết từng tia dừng ở đâu.
         """
         p = self.params
         tm = {}
         t0 = time.perf_counter()
         S = self.preprocess(points_base, level=search)
-        unlevel = inv_T(self.leveling_T)
-        self._misses = view and (lambda P: view.misses(transform_points(unlevel, P)))
+        level, unlevel = self.leveling_T, inv_T(self.leveling_T)
+        lidar = hasattr(view, "ends")
+
+        def stops(rays):
+            return lambda P: transform_points(level, rays.ends(transform_points(unlevel, P)))
+
+        if self.template.planar:                  # lidar 2D quét kín cả hàng: đếm điểm là đủ
+            self._ends = self._misses = None
+        else:
+            self._ends = stops(view) if lidar else None
+            self._misses = view and (lambda P: view.misses(transform_points(unlevel, P)))
         self.last_scene = S                       # để node phát debug ~/roi_cloud
         tm["preprocess"] = 1000 * (time.perf_counter() - t0)
         det = Detection(Status.NO_POINTS, n_points=len(S), timings=tm, floor=self.floor_info())
@@ -346,10 +432,17 @@ class DockPoseEstimator:
             cam = np.asarray(camera_pos_base, dtype=float)
             if self._lev_valid:
                 cam = transform_points(self.leveling_T, cam.reshape(1, 3))[0]
-            self._fov = self._view_angles(points_base, camera_pos_base)
+            self._fov = None if p.wide_view else self._view_angles(points_base, camera_pos_base)
 
         # --- 1) chế độ bám: ICP từ pose dự đoán
-        if prior_T_base_obj is not None:
+        lidar, T0 = lidar or self.template.planar, None
+        self._known = self._known and prior_T_base_obj is not None
+        if (prior_T_base_obj is not None and lidar and self._only_front
+                and not self.front_in_view(points_base, camera_pos_base, prior_T_base_obj)):
+            # Cả vật chỉ có mặt trước để nhìn mà mặt đó đã gần hơn cự ly lidar đo được: điểm còn lại là của vòng quét
+            # cũ và của hàng kề bên, khớp vẫn đẹp nhưng lệch tới 8 cm.
+            search = False
+        elif prior_T_base_obj is not None:
             Tp = np.asarray(prior_T_base_obj, dtype=float)
             if self._lev_valid:
                 Tp = self.leveling_T @ Tp
@@ -358,17 +451,21 @@ class DockPoseEstimator:
             t1 = time.perf_counter()
             r = self._icp(S, T0, cam)
             tm["icp"] = 1000 * (time.perf_counter() - t1)
-            status, msg = self._judge(r, need_front=search)
-            if status == Status.OK and not self._jump(r.T_base_obj, T0):
-                return done(Detection(Status.OK, r.T_base_obj, r.cov_xyyaw, self._quality_dict(r),
-                                      tm, len(S), "", "track", self.floor_info()))
+            status, msg = self._judge(r, need_front=search, known=self._known and lidar)
+            # Suy biến: vật đang bám vẫn ở đó, chỉ là chưa đủ mép để tính chính xác. Tìm lại lúc này thì chỗ đúng bị loại
+            # vì suy biến, còn thùng y hệt ở phía sau hay một chỗ khớp lệch 5° lại được nhận.
+            still = status == Status.DEGENERATE and self._known and search
+            if (status == Status.OK or still) and not self._jump(r.T_base_obj, T0):
+                self._known = True
+                return done(Detection(status, r.T_base_obj, r.cov_xyyaw, self._quality_dict(r),
+                                      tm, len(S), msg, "track", self.floor_info()))
             # bám thất bại / nhảy cóc -> tìm kiếm lại toàn cục ngay trong khung này
         if not search:
             det.status, det.mode = Status.BLIND, "track"
             det.message = "Quá gần, mặt trước vật ra khỏi tầm nhìn — giữ pose cũ"
             return done(det)
 
-        # --- 2) chế độ tìm kiếm toàn cục
+        # --- 2) chế độ tìm kiếm toàn cục (có thể gặp vật khác nên luôn đòi thấy hốc trống)
         t1 = time.perf_counter()
         hyps = self.searcher.search(S, p.roi_min[:2], p.roi_max[:2])
         tm["search"] = 1000 * (time.perf_counter() - t1)
@@ -377,7 +474,13 @@ class DockPoseEstimator:
             det.status, det.message = Status.NOT_FOUND, "Không tìm thấy vật trong ROI"
             return done(det)
         t1 = time.perf_counter()
-        results = [self._icp(S, T_from_xyz_yaw(h.x, h.y, p.floor_z, h.yaw), cam) for h in hyps]
+        starts = [T_from_xyz_yaw(h.x, h.y, p.floor_z, h.yaw) for h in hyps]
+        if self._ends is not None and len(starts) > 5:
+            # Tường hai bên có nhiều điểm hơn vật nên chiếm gần hết các chỗ điểm cao. Hỏi các tia trước khi khớp ICP.
+            # Ba chỗ điểm cao nhất luôn được xét: lưới tìm lệch 3 cm là các tia đã trượt khỏi chân xe rộng 5 cm.
+            order = np.argsort(-front_support(self.template, starts, self._ends, p.icp.coverage_min_z), kind="stable")
+            starts = [starts[k] for k in dict.fromkeys([0, 1, 2, *order[:5]])]
+        results = [self._icp(S, T, cam) for T in starts]
         tm["icp"] = 1000 * (time.perf_counter() - t1)
         # ICP có thể xoay template ra ngoài góc quét (khớp nhầm hông vật vào mặt khác): robot không
         # thể tiến vào từ hướng đó nên bỏ luôn.
@@ -399,6 +502,18 @@ class DockPoseEstimator:
             status, msg = self._judge(top)
         if status == Status.OK and self._part_of_another(best, results):
             status, msg = Status.LOW_QUALITY, "Chỉ thấy một phần vật vì đứng quá gần — lùi ra"
+        # Lần đầu nhìn thấy (hoặc tìm lại được ở chỗ khác hẳn chỗ đã biết) thì hỏi thêm các tia.
+        new = not self._known or T0 is None or self._distinct(best.T_base_obj, T0)
+        if status == Status.OK and cam is not None and new:
+            away = np.linalg.norm(transform_points(best.T_base_obj, self._front) - cam, axis=1)
+            if lidar and self._only_front and np.mean(away < p.min_range) > 0.1:   # giữa mặt vật không có điểm nào
+                status, msg = Status.LOW_QUALITY, "Mặt trước vật gần hơn cự ly lidar đo được — lùi ra"
+            elif not lidar and self._deck_cut_by_view(best, cam, points_base, camera_pos_base):
+                status, msg = Status.LOW_QUALITY, "Mép trước vật nằm ngay mép dưới khung hình — lùi ra"
+            elif self._one_row_off(best, cam, stops(view if hasattr(view, "ends") else
+                                                    RayView.of(points_base, camera_pos_base))):
+                status, msg = Status.LOW_QUALITY, ("Chỉ thấy một phần vật, chưa biết là chân trước hay chân sau — "
+                                                   "lùi ra, hoặc dọn vật che")
         det = Detection(status, best.T_base_obj, best.cov_xyyaw, self._quality_dict(best), tm,
                         len(S), msg, "search", self.floor_info())
         if status != Status.OK:
@@ -412,4 +527,5 @@ class DockPoseEstimator:
                 det.message = (f"Mơ hồ: có vật thứ hai giống (x={x:.2f}, y={y:.2f}, "
                                f"yaw={math.degrees(yaw):.1f}°) — thu hẹp ROI hoặc dùng pose kỳ vọng")
                 break
+        self._known = self._known or det.status == Status.OK
         return done(det)

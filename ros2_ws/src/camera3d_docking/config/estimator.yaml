@@ -4,7 +4,13 @@ pose_estimator:
     base_frame: base_link          # frame robot (REP-103: x tới, y trái, z lên)
     fixed_frame: odom              # frame cố định để lọc pose vật (vật đứng yên trong odom)
     template_path: euro_pallet.npz # tên file trong share/templates hoặc đường dẫn tuyệt đối
-    cloud_stride: 2                # lấy mẫu thưa cloud organized (2 -> 1/4 số điểm)
+    sensor: camera                 # camera | 3d-16 | 3d-32 | livox (PointCloud2 trên `points`)
+                                   # | 2d (LaserScan trên `scan`)
+    lidar:                         # chỉ dùng khi sensor là lidar
+      scans: 10                    # gộp N vòng quét gần nhất (đặt theo fixed_frame): nhiều thì dày và ít nhiễu hơn
+      noise: 0.0                   # nhiễu cự ly mỗi điểm (m, độ lệch chuẩn); 0: theo loại lidar (0.010-0.015)
+      min_range: 0.0               # không đo được gần hơn N m; 0: theo loại lidar (0.1-0.4)
+    cloud_stride: 2                # lấy mẫu thưa cloud organized của camera (2 -> 1/4 số điểm); lidar: luôn lấy hết
     max_rate_hz: 10.0              # xử lý tối đa N khung/giây (máy yếu: 5)
     publish_rate_hz: 10.0          # tần số phát pose giữ (hold) khi mất dấu / vùng mù
     hold_timeout: 2.0              # giữ pose tối đa N giây sau phép đo cuối (ngoài vùng mù)
