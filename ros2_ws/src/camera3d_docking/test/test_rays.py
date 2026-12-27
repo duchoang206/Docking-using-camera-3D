@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from camera3d_docking.core.geometry import transform_points
-from camera3d_docking.core.rays import RayView, SideLimits, image_axes
+from camera3d_docking.core.rays import HIDDEN, RayView, SideLimits, image_axes
 from camera3d_docking.core.shapes import camera_mount
 
 EYE = np.array([0.2, 0.0, 0.3])
@@ -46,11 +46,11 @@ MOUNTS = {"ngang": camera_mount(0.2, 0.3, 0.0), "cúi 25 độ": camera_mount(0.
           "lắp ngược": camera_mount(0.2, 0.3, 0.0) @ np.diag([-1.0, -1.0, 1.0, 1.0])}
 
 
-def picture(away, left, right, baseline=0.05, stray=0.0, width=424, height=240, hfov=87.0):
+def picture(away, left, right, baseline=0.05, stray=0.0, width=424, height=240, hfov=87.0, post=None):
     """Ảnh của tấm phẳng cao tới mép trên ảnh, từ x = ``left`` tới ``right`` (m, trục ảnh), trước bức tường cách 3 m.
 
-    Camera stereo: chỗ nào ống kính phải không thấy thì không có điểm. Trả điểm trong trục ảnh và hai mép thấy được, từng
-    hàng một."""
+    Camera stereo: chỗ nào ống kính phải không thấy thì không có điểm. ``post``: (cách camera, trái, phải) của cái cột
+    đứng phía trước. Trả điểm trong trục ảnh và hai mép thấy được, từng hàng một."""
     half = np.tan(np.radians(hfov / 2))
     u, v = np.meshgrid(np.linspace(-half, half, width), np.linspace(-0.53, 0.53, height))
     on = (u * away > left) & (u * away < right)
@@ -58,6 +58,13 @@ def picture(away, left, right, baseline=0.05, stray=0.0, width=424, height=240, 
     x = u * z
     through = baseline + (x - baseline) * away / z                    # tia từ ống kính phải cắt tấm phẳng ở đâu
     seen = (x - baseline > -half * z) & (on | (through < left) | (through > right))
+    if post is not None:
+        before, lo, hi = post
+        hides = (u * before > lo) & (u * before < hi)
+        lens = baseline + (x - baseline) * before / z                 # ống kính phải bị cột che ở đâu
+        seen = hides | (seen & ((lens < lo) | (lens > hi)))
+        on, z = on & ~hides, np.where(hides, before, z)
+        x = u * z
     lost = ~seen & (np.random.default_rng(0).random(u.shape) < stray)
     ok = seen | lost
     P = np.c_[x[ok], (v * z)[ok], z[ok]]
@@ -89,6 +96,29 @@ def test_real_edge_beside_the_blind_strip_is_kept(mount):
     sides = SideLimits(transform_points(T, P), T[:3, 3], T[:3, :3])
     cut_a, cut_b = sides.cuts(transform_points(T, a), transform_points(T, b))
     assert not cut_a[2:].any() and not cut_b[2:].any()
+
+
+@pytest.mark.parametrize("mount", MOUNTS)
+@pytest.mark.parametrize("right", [False, True])
+def test_edge_behind_something_nearer_is_hidden(mount, right):
+    """Cột, chân người đứng trước mặt thùng và che mất 4 cm mép: chỗ cuối cùng thấy được là mép cái cột."""
+    T, way = MOUNTS[mount], 1 if right else -1
+    inner = 0.26 * 1.0 / 1.3                                                  # tia đi sát cột tới tấm phẳng ở 26 cm
+    P, ends = picture(1.3, -0.3, 0.3, stray=0.03, post=(1.0, *sorted((way * inner, way * (inner + 0.2)))))
+    assert (np.abs(ends[right][:, 0]) < 0.27).all() and (np.abs(ends[not right][:, 0]) > 0.29).all()
+    how = SideLimits(transform_points(T, P), T[:3, 3], T[:3, :3]).cuts(*(transform_points(T, k) for k in ends))
+    assert (how[right][1:-1] == HIDDEN).all() and not how[not right][1:-1].any()
+
+
+@pytest.mark.parametrize("mount", MOUNTS)
+@pytest.mark.parametrize("right", [False, True])
+def test_edge_with_a_gap_before_something_nearer_is_kept(mount, right):
+    """Vật khác đứng gần camera hơn nhưng cách mép 10 cm: giữa hai vật còn thấy tường, nên mép vẫn là mép thật."""
+    T, way = MOUNTS[mount], 1 if right else -1
+    inner = 0.40 * 1.0 / 1.3
+    P, ends = picture(1.3, -0.3, 0.3, stray=0.03, post=(1.0, *sorted((way * inner, way * (inner + 0.2)))))
+    how = SideLimits(transform_points(T, P), T[:3, 3], T[:3, :3]).cuts(*(transform_points(T, k) for k in ends))
+    assert not how[0][1:-1].any() and not how[1][1:-1].any()
 
 
 def test_rows_cut_by_the_top_of_the_picture_are_not_edges():

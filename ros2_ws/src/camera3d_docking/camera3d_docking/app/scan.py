@@ -18,7 +18,7 @@ from ..core.cloud import estimate_normals, finite_points, voxel_downsample
 from ..core.depth import DepthFrame
 from ..core.estimator import DockPoseEstimator, EstimatorParams, Status
 from ..core.geometry import R_LINK_FROM_OPTICAL, T_from_xyz_yaw, inv_T, pose2d, transform_points
-from ..core.rays import SideLimits
+from ..core.rays import CUT, SEEN, SideLimits
 from .objects import DeclarationError, spacing_for
 
 FRAMES = 12
@@ -99,12 +99,14 @@ def _center_object(P: np.ndarray, T: np.ndarray) -> np.ndarray:
     # Mép trái ảnh của camera stereo có một dải mù: vật bị cắt ở đó thì cột ngoài cùng không chạm mép ảnh.
     first = np.unique(row, return_index=True)[1]
     ends = SideLimits(P.reshape(-1, 3), T[:3, 3], T[:3, :3]).cuts(S[first], S[np.r_[first[1:], len(S)] - 1])
-    if col.min() < 3 or col.max() > w - 4 or max(cut.mean() for cut in ends) > 0.5:
+    if col.min() < 3 or col.max() > w - 4 or max((how == CUT).mean() for how in ends) > 0.5:
         raise DeclarationError("Vật tràn ra ngoài hình: lùi camera ra xa hơn, và để vật cách đồ xung quanh "
                                "ít nhất 10 cm")
     # Bàn đứng gần: hai chân trước chỉ nối với mặt bàn ở phía trên khung hình, nên thành cụm khác và bị bỏ sót.
     if row.min() < 3 and any(o < x and lo < S[:, 1].max() and hi > S[:, 1].min() for o, lo, hi in cut):
         raise DeclarationError("Vật bị cắt ở mép trên của hình: lùi camera ra xa hơn rồi quét lại")
+    if max((how != SEEN).mean() for how in ends) > 0.5:
+        raise DeclarationError("Có đồ đứng trước che mất mép vật: dọn đi rồi quét lại")
     return S
 
 

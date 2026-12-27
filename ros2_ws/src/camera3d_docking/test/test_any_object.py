@@ -108,6 +108,20 @@ def test_box_cut_by_the_image_border_is_not_measured_wrong():
         assert det.status != e.Status.OK or (across < 20.0 and turn < 1.0), (x, y, across, turn)
 
 
+@pytest.mark.parametrize("ahead", [0.10, 0.30])
+@pytest.mark.parametrize("side", [-1, 1])
+def test_edge_hidden_by_something_in_front_does_not_shift_the_box(ahead, side):
+    """Cột, chân người đứng trước mặt thùng che mất vài cm mép: từng báo lệch ngang sai một nửa chỗ bị che (21 mm)."""
+    boxes = box(0.4, 0.6, 0.4)
+    est = estimator(boxes)
+    for hidden in (0.02, 0.04, 0.08):
+        inner = (0.3 - hidden) * (1.3 - ahead) / 1.3
+        post = s.Box((1.3 - ahead, side * (inner + 0.1), 0.25), (0.02, 0.2, 0.5))
+        det, _, across, turn = look(est, boxes, 1.3, 0.0, 0.0, extra=[post], framed=True)
+        assert det.status != e.Status.OK or (across < 6.0 and turn < 0.8), (hidden, across, turn)
+        assert hidden > 0.05 or det.status == e.Status.OK, (hidden, det.message)
+
+
 def test_box_that_continues_sideways_is_rejected():
     """Mặt trước kéo dài liền mạch quá mép: hoặc khai báo hẹp hơn thật, hoặc hai thùng áp sát nhau. Cả hai
     trường hợp đều không biết vật bắt đầu từ đâu, nên không được chọn đại một chỗ."""

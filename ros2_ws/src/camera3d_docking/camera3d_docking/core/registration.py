@@ -20,6 +20,7 @@ import numpy as np
 
 from .cloud import crop_box_mask
 from .geometry import inv_T, make_T, rot_z, skew, so3_exp, transform_points
+from .rays import CUT, SEEN
 
 # chỉ số cột trong vector tham số [tx, ty, tz, rx, ry, rz]
 _DOF = {"xy_yaw": (0, 1, 5), "xyz_yaw": (0, 1, 2, 5), "6dof": (0, 1, 2, 3, 4, 5)}
@@ -257,8 +258,8 @@ def _solid_run(y, lo: float, hi: float) -> tuple:
 def _front_edges(Q, template, z_min: float, cuts, sparse: bool = False):
     """Đặt mặt trước mẫu vào giữa hai mép thật: (cần dịch ngang bao nhiêu, số mép dùng, sai số bề rộng) m.
 
-    ``Q``: điểm cảnh DÀY (chưa voxel) trong frame vật. ``cuts(mép này, mép kia)``: mép nào chỉ là chỗ hình bị cắt, không
-    phải mép vật (``SideLimits.cuts``), để chỉ dùng mép còn lại. Sai số bề rộng 0: không đo được.
+    ``Q``: điểm cảnh DÀY (chưa voxel) trong frame vật. ``cuts(mép này, mép kia)``: mép nào không phải mép vật mà chỉ là
+    chỗ hình bị cắt, bị vật khác che (``SideLimits.cuts``), để chỉ dùng mép còn lại. Sai số bề rộng 0: không đo được.
     ``sparse``: lidar, mỗi hàng chỉ có vài điểm nên gộp các hàng rộng bằng nhau và lấy nhóm nhiều điểm nhất. Mẫu
     của lidar 2D: mỗi hàng là một chân của vật.
     """
@@ -293,15 +294,20 @@ def _front_edges(Q, template, z_min: float, cuts, sparse: bool = False):
         return 0.0, 0, 0.0
     z, first, last, y_min, y_max = np.array(found).T
     left, right = first - y_min, last - y_max
-    if cuts is not None:
-        for side, cut in zip((left, right), cuts(*(np.c_[np.full(len(z), x0), y, z] for y in (first, last)))):
-            side[cut | (cut.mean() > 0.5 and not template.planar)] = math.nan      # quá nửa số hàng bị cắt: bỏ cả mép
     need = max(1, min(len(rows), 2 if template.planar else max(2, len(rows) // 4)))
-    e = [float(np.median(v)) if len(v) >= need else math.nan for v in (k[np.isfinite(k)] for k in (left, right))]
-    ok = [v for v in e if math.isfinite(v)]
+    e, ok = [], []
+    for side, how in zip((left, right), cuts(*(np.c_[np.full(len(z), x0), y, z] for y in (first, last)))
+                         if cuts is not None else np.full((2, len(z)), SEEN)):
+        cut = how == CUT
+        side[cut | (cut.mean() > 0.5 and not template.planar)] = math.nan      # quá nửa số hàng bị cắt: bỏ cả mép
+        real = side[np.isfinite(side) & (how == SEEN)]
+        # Mép bị che thì không dùng để đặt mẫu, nhưng vẫn cho biết phần thấy được hẹp hơn khai báo bao nhiêu.
+        k = real if len(real) >= need else side[np.isfinite(side)]
+        e.append(float(np.median(k)) if len(k) >= need else math.nan)
+        ok += e[-1:] if len(real) >= need else []
     if template.planar and len(ok) == 2:                     # bề rộng tính từ chân ngoài cùng tới chân ngoài cùng
         return sum(ok) / 2, 2, right[-1] - left[0]
-    return sum(ok) / max(len(ok), 1), len(ok), e[1] - e[0] if len(ok) == 2 else 0.0
+    return sum(ok) / max(len(ok), 1), len(ok), e[1] - e[0] if np.isfinite(e).all() else 0.0
 
 
 def _align_by_edges(dense, S, T_ob, template, whole, p, cam, cuts, sparse=False):
@@ -343,7 +349,7 @@ def icp_point_to_plane(scene_base, template, T_init, params: IcpParams | None = 
 
     ``T_init``/kết quả là T_base_obj (pose của vật trong base_link). ``nn`` là
     NearestTemplateGrid (tùy chọn, tăng tốc); ``camera_pos_base`` để tính coverage đúng phía.
-    ``dense`` (điểm chưa voxel) và ``cuts`` (``SideLimits.cuts``: mép nào do hình bị cắt) để định vị vật mặt phẳng
+    ``dense`` (điểm chưa voxel) và ``cuts`` (``SideLimits.cuts``: mép nào bị cắt, bị che) để định vị vật mặt phẳng
     bằng hai mép; bỏ trống thì vật mặt phẳng thường bị báo suy biến. ``misses``: hàm nhận điểm trong base_link,
     trả True ở điểm ngoài khung hình (``View.misses``) để không đòi thấy phần đó. ``ends`` (lidar): hàm cho biết
     tia đi sát từng điểm dừng ở đâu (``RayView.ends``).
@@ -411,7 +417,10 @@ def icp_point_to_plane(scene_base, template, T_init, params: IcpParams | None = 
     if dense is None or cam is None or not (flat or template.planar):
         return _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, converged, 0, misses, ends)
     T_ob, edges, width_error = _align_by_edges(dense, S, T_ob, fit, template, p, cam, cuts, ends is not None)
-    res = _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, converged, edges, misses, ends)
+    # Mép kia bị vật khác che vài cm: phần thấy được vừa cỡ khai báo thì một mép thật là đủ biết vật nằm đâu.
+    located = edges == 2 or (edges == 1 and width_error != 0.0 and width_error < 0.015)
+    res = _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, converged, edges, misses, ends,
+                    located)
     res.width_error = width_error
     if flat:
         res.extra_width = 0.0                                     # đã gồm cả trường hợp dài hơn mẫu
@@ -506,8 +515,8 @@ def front_support(template, poses, ends, z_min: float) -> np.ndarray:
 
 
 def _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, converged, edges=0, misses=None,
-              ends=None):
-    """Chỉ số chất lượng, hiệp phương sai và khả năng quan sát tại nghiệm."""
+              ends=None, located=False):
+    """Chỉ số chất lượng, hiệp phương sai, khả năng quan sát tại nghiệm. ``located``: mép vật đã cho biết lệch ngang."""
     T_bo = inv_T(T_ob)
     res = IcpResult(T_base_obj=T_bo, converged=converged, iterations=iters, edges=edges)
     Q = transform_points(T_ob, S)
@@ -604,9 +613,9 @@ def _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, conv
     shift = np.array([0.0, p.obs_shift, 0.0])
     f_y = [_profile_cost(q + k * shift, template, tree, nn, c) for k in (-1, 1)]
     f_r = [_profile_cost(q @ rot_z(k * p.obs_yaw).T, template, tree, nn, c) for k in (1, -1)]
-    # Lệch ngang đã lấy từ hai mép thì chỉ còn phải hỏi góc xoay có quan sát được không. Một mép thì chưa đủ: đứng sát
-    # thùng rộng, "mép" đó có khi là chỗ khung hình cắt ngang, và lệch ngang sai tới 20 cm.
-    asked = [f_r] if edges == 2 else [f_y, f_r]
+    # Lệch ngang đã lấy từ hai mép thì chỉ còn phải hỏi góc xoay có quan sát được không. Chỉ thấy một mép thì chưa đủ:
+    # đứng sát thùng rộng, "mép" đó có khi là chỗ khung hình cắt ngang, và lệch ngang sai tới 20 cm.
+    asked = [f_r] if located else [f_y, f_r]
     res.observability = float(min(min(f) for f in asked) - f0) / (c * c)
     res.observability_mean = float(min(sum(f) / 2 for f in asked) - f0) / (c * c)
     res.degenerate = bool(res.observability < p.min_observability)

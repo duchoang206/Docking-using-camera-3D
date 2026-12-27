@@ -427,7 +427,7 @@ Cách xử lý dữ liệu lidar, độ chính xác từng loại và các chỗ
 | Chưa thấy camera hoặc lidar | Dây, cổng USB, hoặc chương trình khác đang giữ camera | Cổng USB 3 và dây đi kèm máy; đóng RealSense Viewer; trên Windows để cửa sổ `start.bat` mở. Với lidar: để `lidar_bridge` chạy |
 | Chưa thấy mặt sàn | Camera nhìn ngang, hoặc sàn bóng, sàn đen | Chúc camera xuống. Vẫn không được thì bỏ chọn *Tự tính độ cao* trong **Cài đặt** và nhập số đo |
 | Chưa thấy vật | Vật quá gần, quá xa, hoặc ngoài khung hình | Để vật cách 0,5 đến 2,5 m, tốt nhất khoảng 1,2 m, thấy trọn mặt trước |
-| Thấy vật nhưng chưa khớp khai báo | Kích thước khai sai, vật bị che, có đồ đứng sát hai bên, hoặc đứng quá gần | Đo lại mặt trước; để trống 10 cm hai bên; lùi ra; hoặc quét bằng camera |
+| Thấy vật nhưng chưa khớp khai báo | Kích thước khai sai, vật bị che, có đồ đứng sát hai bên, hoặc đứng quá gần | Đo lại mặt trước; dọn đồ che; để trống 10 cm hai bên; lùi ra; hoặc quét bằng camera |
 | Chưa đủ để tính góc | Không thấy rõ mép trái hoặc mép phải của mặt trước. Mép trái ảnh còn có một [dải mù](#giới-hạn) | Đưa vật vào giữa hình, hoặc lùi camera ra |
 | Có hai vật giống nhau | Hai vật cùng loại trong hình, cách nhau không rõ vật nào | Xoay camera để chỉ còn một vật |
 | Hốc càng bị bịt | Trước mặt là thùng đặc, hoặc hốc pallet có đồ chắn | Đúng là pallet thì dọn hốc càng; là thùng thì khai lại loại *Thùng* |
@@ -520,6 +520,7 @@ Theo từng khoảng cách, khi có đồ xung quanh và với vật khác: [tà
 - Khoảng cách **0,5 đến 2,5 m**, chuẩn nhất ở 1 đến 1,3 m. Càng xa nhiễu càng lớn.
 - Phải thấy sàn, hoặc tự nhập độ cao và độ nghiêng của camera.
 - Vật phẳng (thùng, tủ) xác định lệch ngang nhờ mép trái và mép phải, nên đồ khác phải cách ít nhất 10 cm. Hai thùng giống nhau để sát nhau thì không phân biệt được.
+- Cột hay chân người đứng phía trước che mất một mép thùng: che chừng 3 cm thì vẫn đo đúng nhờ mép kia, che từ 5 cm thì ứng dụng từ chối.
 - Lúc bắt đầu, vật cần đo phải nằm trọn trong hình. Nếu nó ở ngay dưới chân camera mà phía sau có một vật giống hệt, ứng dụng sẽ đo vật phía sau. Nhìn đường viền trên ảnh để biết đang đo vật nào.
 - Camera hai ống kính (RealSense D4xx, OAK-D, ZED) luôn mù một dải ở mép trái ảnh, rộng 5 đến 12 cm tính ngay tại vật. Thùng, tủ lấn vào dải đó thì ứng dụng báo *Chưa đủ để tính góc*: dời vật vào giữa, hoặc lùi camera ra.
 - Pallet khai sai bề rộng tới 5 cm vẫn được nhận, lệch ngang sai tới 2 cm. Sai từ 10 cm thì bị từ chối.

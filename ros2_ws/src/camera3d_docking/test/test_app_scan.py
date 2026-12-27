@@ -80,6 +80,14 @@ def test_object_partly_in_the_blind_strip_is_not_scanned_narrower(y, whole):
     assert hi[1] - lo[1] == pytest.approx(1.0, abs=0.02)
 
 
+@pytest.mark.parametrize("side", [-1, 1])
+def test_object_partly_hidden_is_not_scanned_narrower(side):
+    """Chân người đứng trước che mất 4 cm mép thùng lúc quét: mẫu hẹp hơn thật, và sau đó lần nào đo cũng lệch."""
+    leg = s.Box((1.1, side * (0.26 * 1.1 / 1.4 + 0.1), 0.25), (0.02, 0.2, 0.5))
+    with pytest.raises(DeclarationError, match="che mất"):
+        scan.scan(frames(OBJECTS["thung"], 1.4, 0.0, 0.0, n=3, extra=[leg]), MOUNT, "thung")
+
+
 def test_picks_the_object_in_the_middle_and_leaves_the_rest_out():
     around = [s.Box((2.6, 0.0, 1.0), (0.1, 5.0, 2.0)),                   # tường phía sau
               s.Box((1.6, 0.85, 0.5), (0.5, 0.5, 1.0)), s.Box((1.4, -0.80, 0.3), (0.4, 0.4, 0.6))]

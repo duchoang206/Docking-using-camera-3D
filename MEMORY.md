@@ -77,7 +77,7 @@ Lịch sử: 17/11/2026 là bản gốc chỉ có ROS 2 và Gazebo. 23 đến 24
 
 | Phần | Cách kiểm chứng | Kết quả |
 |---|---|---|
-| Bộ kiểm thử trên Windows, cài đúng như README | `python -m pytest -n 6 test`, 28/12/2026 | 676 đạt, 0 hỏng, 8 bỏ qua (cần ROS, Linux hoặc numpy của apt), khoảng 5 phút |
+| Bộ kiểm thử trên Windows, cài đúng như README | `python -m pytest -n 6 test`, 28/12/2026 | 694 đạt, 0 hỏng, 8 bỏ qua (cần ROS, Linux hoặc numpy của apt), khoảng 5 phút |
 | Bộ kiểm thử trên Linux, trong Docker, không có ROS | 24/12/2026 | 485 đạt, 0 hỏng |
 | Node ROS 2 | Chạy với `rclpy` giả viết tạm (không có trong repo), 28/12/2026 | 31 đạt. Không thay được lần chạy với ROS thật |
 | Giao diện web | Trình duyệt thật bấm tự động 54 bước qua mọi màn hình, trên bản vừa kéo từ GitHub về, chạy thẳng trên Windows, 28/12/2026. Bản trước cũng đã thử trong Docker trên Linux | 54/54 |
@@ -235,7 +235,7 @@ Các file trong `core/`, theo thứ tự dữ liệu đi qua:
 | `template.py` | `Template`: điểm và pháp tuyến bề mặt của vật |
 | `search.py` | Tìm thô bằng FFT |
 | `registration.py` | ICP và các chỉ số chất lượng |
-| `rays.py` | Tia đi qua chỗ nào, dừng ở đâu; mép nào là mép vật, mép nào do hình bị cắt (`SideLimits`) |
+| `rays.py` | Tia đi qua chỗ nào, dừng ở đâu; mép nào là mép vật, mép nào do hình bị cắt hoặc bị vật khác che (`SideLimits`) |
 | `estimator.py` | `DockPoseEstimator`, `Status`, `QualityParams`, hàm `_judge` quyết định tin hay không |
 | `kalman.py` | Lọc vị trí vật trong hệ cố định |
 | `pipeline.py` | `DockingPipeline`, `DockFix`, `OdomBuffer`: gộp mọi bước cho robot không có ROS |
@@ -612,6 +612,7 @@ Số liệu trước và sau khi sửa: [BAI_TOAN_POINT_CLOUD.md](knowledge/BAI_
 35. **Mô phỏng phải dùng đúng số của ứng dụng.** Quên truyền `hold` (`dock.HOLD`, 15 giây) thì mô phỏng báo hỏng 17 trong 20 lượt mà ứng dụng vẫn vào được. Vì vậy `sim_docking --way` lấy mọi con số từ `dock.plan` và `dock.Run`.
 36. **Mép trái ảnh của camera stereo có dải mù, rộng bằng khoảng cách hai ống kính đo ngay tại vật** (D435 5 cm, D455 gần 10 cm). Vật lấn vào đó thì chỗ bị cắt trông y như mép vật: thùng từng bị báo lệch ngang sai dần tới 2 cm ngay trước khi xe dừng, và quét vật thì ra mẫu hẹp hơn thật. Nay cạnh một mép, cùng hàng ảnh, phải thấy được thứ ở phía sau thì mới tính là mép thật (`SideLimits` trong `core/rays.py`). Cách này không cần biết đời camera, nhưng cần biết hướng camera: gọi `process` thì truyền `view` hoặc `R_base_optical`.
 37. **Giao diện dựng theo trạng thái đang có, đừng chờ lúc trạng thái vừa đổi.** Ba thanh trượt của camera ảo từng chỉ được dựng khi camera bật đúng lúc đang mở trang Đo. Bật ở trang Cài đặt, hoặc tải lại trình duyệt ở trang khác, rồi sang trang Đo thì không có thanh nào.
+38. **Mép bị che cũng trông y như mép thật.** Cột đứng trước che mất 2 đến 4 cm mép thùng thì lệch ngang từng bị báo sai 11 đến 24 mm, vì mẫu được đặt vào giữa hai chỗ cuối cùng thấy được. Nay đi từ mép ra ngoài trên cùng hàng ảnh, gặp thứ gần hơn trước khi gặp nền thì mép đó là `HIDDEN`: chỉ còn dùng để so bề rộng, còn chỗ đứng lấy theo mép kia. Đo lại còn 1 đến 3 mm; cho người đi ngang qua trước thùng thì khung sai nhiều nhất giảm từ 22 xuống 6 mm. Quét vật lúc mép bị che cũng ra mẫu hẹp hơn thật (55,8 thay vì 60 cm), nay bị từ chối. Pallet không dùng cách này nên không bị.
 
 ---
 

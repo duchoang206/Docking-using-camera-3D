@@ -83,7 +83,7 @@ python -m camera3d_docking.tools.benchmark --do-kiem đường/dẫn/do-goc-lech
 | Góc nhỏ đúng, góc lớn sai dần | Bề rộng khai sai, hoặc thước đo không vuông góc với vạch | Đo lại bề rộng; đo hai góc theo phương vuông góc với vạch |
 | Dao động trên 0,3° | Quá xa, thiếu sáng, bề mặt bóng hoặc đen | Đưa lại 1 đến 1,3 m; bật đèn; dán băng giấy lên mặt trước |
 | Báo *Chưa đủ để tính góc* dù vật còn trong hình | Mép trái vật lấn vào dải mù ở mép trái ảnh, camera hai ống kính nào cũng có | Dời vật vào giữa hình, hoặc lùi camera ra |
-| Hay báo chưa thấy, chưa khớp | Kích thước khai khác vật thật; vật khác ở gần | Đo lại chân, bề cao; để trống 10 cm. Vẫn không được thì tải `.zip` và chạy `benchmark --do-kiem` để xem lý do từng khung |
+| Hay báo chưa thấy, chưa khớp | Kích thước khai khác vật thật; vật khác ở gần; người hay cột đứng che một phần | Đo lại chân, bề cao; để trống 10 cm; đừng đứng giữa camera và vật. Vẫn không được thì tải `.zip` và chạy `benchmark --do-kiem` để xem lý do từng khung |
 | Nhận nhầm vật khác | Lỗi nặng, phải sửa trước khi cho xe chạy | Ghi lại hình đó, viết bài kiểm thử tái hiện rồi mới sửa |
 
 Đừng nới ngưỡng trong `QualityParams` chỉ để đạt: mỗi ngưỡng ở đó chặn một kiểu nhận nhầm đã gặp ([MEMORY.md, mục 14](MEMORY.md#14-lỗi-đã-gặp-đừng-làm-lại)).
