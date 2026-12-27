@@ -235,6 +235,14 @@ def test_solid_box_with_fat_edges_is_not_a_vdock():
         assert (det.status == e.Status.OK) == accepted, (det.status, det.quality)
 
 
+def test_benchmark_with_the_noise_of_a_real_camera(capsys):
+    from camera3d_docking.tools import benchmark
+
+    assert benchmark.main(["--quick", "--d435", "good"]) == 0
+    out = capsys.readouterr().out
+    assert "Nhận (OK): 6/6" in out and "2°): 0" in out
+
+
 def test_benchmark_quick_runs(capsys):
     from camera3d_docking.tools import benchmark
 

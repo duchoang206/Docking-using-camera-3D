@@ -52,6 +52,7 @@ class QualityParams:
     ambiguity_yaw_deg: float = 3.0
     track_jump_xy: float = 0.25
     track_jump_yaw_deg: float = 15.0
+    steady_yaw_deg: float = 3.0            # khung nhiễu khi đang bám: góc đổi quá mức này so với khung trước thì bỏ
 
 
 @dataclass
@@ -250,10 +251,10 @@ class DockPoseEstimator:
         return Q.astype(np.float64)
 
     # ------------------------------------------------------------------ đánh giá
-    def _judge(self, r, need_front: bool = True, known: bool = False):
+    def _judge(self, r, need_front: bool = True, known: bool = False, before=None):
         """``need_front=False``: đang bám ở cự ly mù, mặt trước vật đã ra khỏi ảnh. ``known``: lidar đang bám đúng vật
         đã từng đạt đủ điều kiện. Vào gần thì tia không còn chui vào hốc, khe hở với hàng kề nhìn xiên cũng không tách
-        được nữa: những điều đã biết từ xa thì không hỏi lại."""
+        được nữa: những điều đã biết từ xa thì không hỏi lại. ``before``: pose khung trước của vật đang bám."""
         q = self.params.quality
         # Chỉ bỏ qua phần ngoài khung hình khi còn thấy mặt trước. Mặt trước đã ra khỏi ảnh thì vài mẩu còn sót
         # khớp vào đâu cũng đẹp, nên phải đòi thấy đủ cả vật.
@@ -292,13 +293,22 @@ class DockPoseEstimator:
                                         "hoặc sai độ cao/góc camera (bật floor_leveling)")
         if r.rmse > q.max_rmse:
             return Status.LOW_QUALITY, f"RMSE lớn: {100 * r.rmse:.1f} cm"
-        if r.degenerate:
+        if r.degenerate and not self._steady(r, before):
             return Status.DEGENERATE, (f"Suy biến (observability={r.observability:.4f}): "
                                        "vật thiếu đặc trưng ngang/hướng")
         if r.sigma_xy > q.max_sigma_xy or r.sigma_yaw > math.radians(q.max_sigma_yaw_deg):
             return Status.LOW_QUALITY, (f"Bất định lớn: σxy={100 * r.sigma_xy:.1f} cm, "
                                         f"σyaw={math.degrees(r.sigma_yaw):.2f}°")
         return Status.OK, ""
+
+    def _steady(self, r, before) -> bool:
+        """Đang bám vật đã biết thì một phía xê dịch thử khớp tốt hơn chỉ là do nhiễu của khung này, miễn là tính cả hai
+        phía vẫn rõ và góc không nhảy. Nhiễu kiểu D435 làm mất dấu 4% số khung vì chuyện này. Lúc TÌM thì không
+        nới: đã có lần nhận pallet lệch ngang 32 cm.
+        """
+        if before is None or r.observability_mean < self.params.icp.min_observability:
+            return False
+        return abs(pose2d(inv_T(before) @ r.T_base_obj)[2]) <= math.radians(self.params.quality.steady_yaw_deg)
 
     def _right_size(self, r) -> bool:
         """Thấy mặt trước vật, và nó không rộng/cao hơn khai báo (tường, tủ lớn cũng khớp được thùng nhỏ)."""
@@ -451,7 +461,8 @@ class DockPoseEstimator:
             t1 = time.perf_counter()
             r = self._icp(S, T0, cam)
             tm["icp"] = 1000 * (time.perf_counter() - t1)
-            status, msg = self._judge(r, need_front=search, known=self._known and lidar)
+            status, msg = self._judge(r, need_front=search, known=self._known and lidar,
+                                      before=T0 if self._known else None)
             # Suy biến: vật đang bám vẫn ở đó, chỉ là chưa đủ mép để tính chính xác. Tìm lại lúc này thì chỗ đúng bị loại
             # vì suy biến, còn thùng y hệt ở phía sau hay một chỗ khớp lệch 5° lại được nhận.
             still = status == Status.DEGENERATE and self._known and search

@@ -120,7 +120,8 @@ class IcpResult:
     cov_xyyaw: np.ndarray = field(default_factory=lambda: np.eye(3))
     sigma_xy: float = float("inf")
     sigma_yaw: float = float("inf")
-    observability: float = 0.0
+    observability: float = 0.0                   # xê dịch thử thì khớp kém đi bao nhiêu, lấy phía yếu hơn
+    observability_mean: float = 0.0              # ... lấy trung bình hai phía: ít bị một khung nhiễu kéo lệch
     degenerate: bool = True
     blocked: float = 0.0                         # tỷ lệ vùng phải trống (hốc càng) có điểm cảnh
     front: float = 0.0                           # tỷ lệ mặt trước vật có điểm cảnh ở đó
@@ -600,11 +601,11 @@ def _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, conv
     c = p.coverage_radius
     f0 = _profile_cost(q, template, tree, nn, c)
     shift = np.array([0.0, p.obs_shift, 0.0])
-    f_y = min(_profile_cost(q - shift, template, tree, nn, c),
-              _profile_cost(q + shift, template, tree, nn, c))
-    f_r = min(_profile_cost(q @ rot_z(p.obs_yaw).T, template, tree, nn, c),
-              _profile_cost(q @ rot_z(-p.obs_yaw).T, template, tree, nn, c))
+    f_y = [_profile_cost(q + k * shift, template, tree, nn, c) for k in (-1, 1)]
+    f_r = [_profile_cost(q @ rot_z(k * p.obs_yaw).T, template, tree, nn, c) for k in (1, -1)]
     # Lệch ngang đã lấy từ hai mép thì chỉ còn phải hỏi góc xoay có quan sát được không.
-    res.observability = float((f_r if edges else min(f_y, f_r)) - f0) / (c * c)
+    asked = [f_r] if edges else [f_y, f_r]
+    res.observability = float(min(min(f) for f in asked) - f0) / (c * c)
+    res.observability_mean = float(min(sum(f) / 2 for f in asked) - f0) / (c * c)
     res.degenerate = bool(res.observability < p.min_observability)
     return res

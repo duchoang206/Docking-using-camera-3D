@@ -5,6 +5,7 @@ import numpy as np
 
 from ..core.depth import DepthFrame, pixel_rays
 from ..core.shapes import DepthNoise, PinholeCamera, camera_mount, euro_pallet_boxes
+from ..core.stereo import StereoNoise, realsense_filters
 from ..core.synthetic import render_scene, warehouse_clutter
 from .base import CameraError, DepthCamera
 
@@ -40,15 +41,18 @@ class SyntheticCamera(DepthCamera):
     """Camera ảo giống D435 (424x240) gắn trên robot, nhìn một vật đứng yên trong kho.
 
     ``robot_pose`` (x, y, yaw) đổi được giữa các lần đọc -> dùng làm mô phỏng vòng kín.
+    ``noise=StereoNoise()``: nhiễu sát máy thật hơn, chậm hơn nhiều (0,2-0,3 s mỗi khung).
     """
 
     def __init__(self, distance: float = 1.8, lateral: float = 0.10, yaw_deg: float = 8.0,
                  scene: str = "clean", frames: int = 0, fps: float = 10.0, boxes=None,
                  mount=(0.25, 0.30, 10.0), camera: PinholeCamera | None = None,
-                 noise: DepthNoise | None = DepthNoise(), seed: int = 0):
-        self.camera = camera or PinholeCamera.from_hfov(424, 240, 87.0)
-        c = self.camera
-        self.rays = pixel_rays(c.width, c.height, c.fx, c.fy, c.cx, c.cy)
+                 noise: DepthNoise | StereoNoise | None = DepthNoise(), seed: int = 0):
+        self.stereo = isinstance(noise, StereoNoise)
+        self.camera = camera or PinholeCamera.from_hfov(*((848, 480) if self.stereo else (424, 240)), 87.0)
+        c, k = self.camera, 2 if self.stereo else 1                 # bộ lọc của RealSense thu nhỏ ảnh 2 lần
+        self.rays = pixel_rays(c.width // k, c.height // k, c.fx / k, c.fy / k, c.cx / k, c.cy / k)
+        self._still = None                                          # (chỗ đứng, độ sâu đúng, phần nhiễu đứng yên)
         self.cam_x, self.cam_h, self.cam_pitch = mount[0], mount[1], np.radians(mount[2])
         self.T_base_optical = camera_mount(self.cam_x, self.cam_h, self.cam_pitch)
         self.object_pose = (distance, lateral, float(np.radians(yaw_deg)))
@@ -62,8 +66,15 @@ class SyntheticCamera(DepthCamera):
     def read(self, timeout: float = 2.0) -> DepthFrame | None:
         if self.frames and self.k >= self.frames:
             return None
-        sc = render_scene([(self.boxes, *self.object_pose)], robot_pose=self.robot_pose,
-                          cam_x=self.cam_x, cam_height=self.cam_h, cam_pitch=self.cam_pitch,
-                          camera=self.camera, noise=self.noise, rng=self.rng, extra_boxes=self.extra)
+        if self._still is None or self._still[0] != self.robot_pose:           # đứng yên thì khỏi dựng lại cảnh
+            sc = render_scene([(self.boxes, *self.object_pose)], robot_pose=self.robot_pose,
+                              cam_x=self.cam_x, cam_height=self.cam_h, cam_pitch=self.cam_pitch, camera=self.camera,
+                              noise=None if self.stereo else self.noise, rng=self.rng, extra_boxes=self.extra)
+            Z = np.nan_to_num(sc["organized_optical"][..., 2])
+            if self.stereo:
+                self._still = (self.robot_pose, Z, self.noise.pattern(Z.shape, self.rng))
+        if self.stereo:
+            Z = realsense_filters(self.noise.apply(self._still[1], self.camera.fx, self.rng, self._still[2]),
+                                  self.camera.fx)
         k, self.k = self.k, self.k + 1
-        return DepthFrame(np.nan_to_num(sc["organized_optical"][..., 2]), self.rays, k / self.fps, k)
+        return DepthFrame(Z, self.rays, k / self.fps, k)

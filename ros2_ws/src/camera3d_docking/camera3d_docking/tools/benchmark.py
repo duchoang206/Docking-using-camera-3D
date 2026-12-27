@@ -6,6 +6,7 @@ Chạy trên CHÍNH máy tính của robot để biết có đủ nhanh không:
     ros2 run camera3d_docking benchmark --scene row_load   # pallet chở hàng, kẹp giữa hai chồng hàng
     ros2 run camera3d_docking benchmark --scene solid      # KHÔNG có vật, chỉ có thùng đặc cùng cỡ
     ros2 run camera3d_docking benchmark --lidar 3d-16      # lidar thay cho camera (3d-16, 3d-32, livox, 2d)
+    ros2 run camera3d_docking benchmark --d435 typical     # nhiễu sát camera RealSense D435 (good, typical, poor)
 """
 from __future__ import annotations
 
@@ -38,12 +39,15 @@ def main(argv=None) -> int:
     import numpy as np
 
     from camera3d_docking.cameras.lidar import MOUNTS, ROOM, SyntheticLidar
+    from camera3d_docking.cameras.virtual import SyntheticCamera
     from camera3d_docking.core import estimator as est_mod
     from camera3d_docking.core import geometry as g
     from camera3d_docking.core import shapes as s
     from camera3d_docking.core import synthetic as syn
     from camera3d_docking.core import template as tp
+    from camera3d_docking.core.cloud import finite_points
     from camera3d_docking.core.lidar import MODELS, LidarPipeline
+    from camera3d_docking.core.stereo import LEVELS
 
     ap = argparse.ArgumentParser(description="Benchmark ước lượng pose docking")
     ap.add_argument("--quick", action="store_true", help="ít kịch bản hơn")
@@ -53,6 +57,8 @@ def main(argv=None) -> int:
                     help="vật xung quanh; solid = thay vật bằng thùng đặc cùng cỡ (phải bị từ chối)")
     ap.add_argument("--lidar", choices=list(MODELS), help="dùng lidar loại này thay cho camera, gộp 10 vòng quét")
     ap.add_argument("--noise-quad", type=float, default=0.002, help="camera: σ(z)=0.001+q·z² (m)")
+    ap.add_argument("--d435", choices=list(LEVELS), help="nhiễu thành mảng, mép béo, lỗ như camera stereo thật, "
+                    "thay cho nhiễu trắng: điều kiện tốt, thường, xấu")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args(argv if argv is not None else sys.argv[1:])
 
@@ -88,11 +94,18 @@ def main(argv=None) -> int:
                     lidar.extra = extra + ROOM
                     det, search, track = lidar_trial(est, lidar)
                 else:
-                    sc = syn.render_scene([(seen, d, lat, np.radians(yaw))], extra_boxes=extra, noise=noise, rng=rng)
+                    if args.d435:
+                        cam = SyntheticCamera(d, lat, yaw, boxes=seen, noise=LEVELS[args.d435],
+                                              seed=int(rng.integers(1 << 30)))
+                        cam.extra, T = extra, cam.T_base_optical
+                        P, eye = g.transform_points(T, finite_points(cam.read().cloud().reshape(-1, 3))), T[:3, 3]
+                    else:
+                        sc = syn.render_scene([(seen, d, lat, np.radians(yaw))], extra_boxes=extra, noise=noise, rng=rng)
+                        P, eye = sc["points_base"], sc["camera_pos_base"]
                     est.reset()
-                    det = est.process(sc["points_base"], sc["camera_pos_base"])
+                    det = est.process(P, eye)
                     prior = g.T_from_xyz_yaw(d + 0.02, lat - 0.02, 0.0, np.radians(yaw + 1.0))
-                    det_t = est.process(sc["points_base"], sc["camera_pos_base"], prior_T_base_obj=prior)
+                    det_t = est.process(P, eye, prior_T_base_obj=prior)
                     search, track = det.timings["total"], det_t.timings["total"]
                 if det.T_base_obj is not None:
                     x, y, t = g.pose2d(det.T_base_obj)
