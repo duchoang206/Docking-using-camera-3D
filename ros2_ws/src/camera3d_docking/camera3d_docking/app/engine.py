@@ -91,6 +91,9 @@ NO_CAMERA_IN_DOCKER = ("Cắm camera vào cổng USB 3 và để cửa sổ star
                        "vào đây.")
 
 
+ZERO_FRAMES = 30                         # đặt mốc 0 theo chừng này khung hình
+
+
 class Demo:
     """Phần chung của camera ảo và lidar ảo: chạy theo giờ thật, đổi được vật và chỗ đứng trong lúc chạy."""
     pace, _due = True, 0.0
@@ -206,7 +209,7 @@ class Engine:
         self._todo = {"object", "links"}                   # việc luồng đo phải làm trước khung kế tiếp
         self._floor = None                                 # (roll, pitch, độ cao) tính từ sàn
         self._off_level = 0
-        self._poses, self._frames = deque(maxlen=12), deque(maxlen=40)
+        self._frames = deque(maxlen=40)
         self._scan = self._check = None
         self._log = check.CheckLog(data_dir)
         self._seq, self._last = 0, None
@@ -327,13 +330,19 @@ class Engine:
 
         Sửa vị trí lắp camera chứ không trừ thẳng vào số đo, nên sau đó đúng ở mọi khoảng cách.
         """
+        # Chỉ tính những hình chụp SAU khi bấm: người ta vừa kê lại vật xong là bấm ngay.
+        seen = [p for p in self._collect(ZERO_FRAMES, 60.0)["poses"] if p is not None]
+        if len(seen) < ZERO_FRAMES / 2:
+            raise DeclarationError("Chưa đo được vật nên chưa đặt mốc 0 được")
+        early, late = np.median(seen[:len(seen) // 2], axis=0), np.median(seen[len(seen) // 2:], axis=0)
+        if abs(math.degrees(late[2] - early[2])) > 0.5 or np.abs(late[:2] - early[:2]).max() > 0.010:
+            raise DeclarationError("Vật hoặc camera đang xê dịch, hoặc vật ở quá xa nên số đo còn nhảy: giữ yên, để vật "
+                                   "cách khoảng 1,2 m rồi bấm lại")
         with self._lock:
-            if len(self._poses) < 3 or self._state["pose"] is None:
-                raise DeclarationError("Chưa đo được vật nên chưa đặt mốc 0 được")
             m = self.settings["mount"]
             T_cam_base = inv_T(T_from_xyz_yaw(m["x"] / 1000, m["y"] / 1000, 0.0, math.radians(m["yaw"])))
-            x, y, yaw = np.mean(self._poses, axis=0)             # trong hệ của xe góc vật không bao giờ gần ±180°
-            x, y, yaw = pose2d(T_cam_base @ T_from_xyz_yaw(x, y, 0.0, yaw))
+            x, y, yaw = np.median(seen, axis=0)                  # trong hệ của xe góc vật không bao giờ gần ±180°
+            x, y, yaw = pose2d(T_cam_base @ T_from_xyz_yaw(x + m["x"] / 1000, y, 0.0, yaw))
             offset = math.sin(yaw) * x - math.cos(yaw) * y       # tâm vật nằm lệch bao nhiêu sau khi xoay
             self._move_camera(yaw=round(math.degrees(-yaw), 2), y=round(1000 * offset, 1))
 
@@ -371,15 +380,27 @@ class Engine:
     def check(self, ruler: dict, frames: int = check.FRAMES, timeout: float = 60.0) -> dict:
         """Đo ``frames`` khung hình liền nhau rồi so với số đo bằng thước (xem ``check.truth``); chờ tới khi xong."""
         with self._lock:
-            if self._check is not None:
-                raise DeclarationError("Đang đo, chờ một chút")
-            if self.frame is None:
-                raise DeclarationError(f"{self._state['title']}: chưa đo được")
+            self._can_collect()
             true = check.truth(ruler, 1000 * float(self.model.size[0]))
-            job = self._check = {"poses": [], "frames": frames, "done": threading.Event(), "error": "", "pictures": [],
-                                 "every": max(1, frames // check.KEEP), "mount": None}
             row = {"time": str(ruler.get("time") or time.strftime("%Y-%m-%d %H:%M:%S"))[:19], "object": self.spec["name"],
                    "camera": self.camera.name, "note": str(ruler.get("note") or "").strip()[:200], "spec": self.spec}
+        job = self._collect(frames, timeout)
+        kept = self._log.keep(job["pictures"])             # nén hình mất nửa giây: ở ngoài khóa để luồng đo khỏi chờ
+        with self._lock:
+            return self._log.add({**kept, **row, "mount": job["mount"], **check.summarize(job["poses"], true)})
+
+    def _can_collect(self) -> None:
+        if self._check is not None:
+            raise DeclarationError("Đang đo, chờ một chút")
+        if self.frame is None:
+            raise DeclarationError(f"{self._state['title']}: chưa đo được")
+
+    def _collect(self, frames: int, timeout: float) -> dict:
+        """Gom vị trí của vật ở ``frames`` khung hình sắp tới; chờ tới khi đủ."""
+        with self._lock:
+            self._can_collect()
+            job = self._check = {"poses": [], "frames": frames, "done": threading.Event(), "error": "", "pictures": [],
+                                 "every": max(1, frames // check.KEEP), "mount": None}
         end = time.monotonic() + timeout
         while self._thread is None and not job["done"].is_set() and time.monotonic() < end:
             self.step()
@@ -387,9 +408,7 @@ class Engine:
             self._end_check("Đo quá lâu mà chưa đủ khung hình: xem lại camera")
         if job["error"]:
             raise DeclarationError(job["error"])
-        kept = self._log.keep(job["pictures"])             # nén hình mất nửa giây: ở ngoài khóa để luồng đo khỏi chờ
-        with self._lock:
-            return self._log.add({**kept, **row, "mount": job["mount"], **check.summarize(job["poses"], true)})
+        return job
 
     def checks(self) -> dict:
         """Các lần đo kiểm, cũ trước mới sau, kèm bề rộng (mm) của vật đang đo."""
@@ -561,7 +580,6 @@ class Engine:
 
     def _build_pipe(self) -> None:
         t, self.pipe = self.model.template, None
-        self._poses.clear()
         options = {"goal": (-self.settings["output"]["stop"] / 1000, 0.0, 0.0), "params": EstimatorParams.for_object(t)}
         self.pipe = (DockingPipeline(t, self._mount(), **options) if self.lidar is None
                      else LidarPipeline(t, self.lidar, self._mount(), **options))
@@ -638,7 +656,6 @@ class Engine:
                     "distance_mm": round(1000 * face, 1)}
             state["pose"] = pose
             if det is not None and det.status == Status.OK:
-                self._poses.append(fix.object)
                 state["outline"] = self._outline(view, det)
                 state["quality"] = {k: round(float(det.quality[k]), 4) for k in ("coverage", "rmse")}
             robot = {**json.loads(protocol.encode_json(self._seq + 1, fix, status)), **pose}

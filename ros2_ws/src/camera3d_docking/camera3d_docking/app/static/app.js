@@ -145,8 +145,8 @@ function show(s) {
     $("demo-title").textContent = cam.name;
     if (cam.demo && !wasOk) fillDemo();
     for (const [key, set] of Object.entries(cam.demo ? sliders : {})) set(cam.demo[key]);
-    $("zero").textContent = s.mount.zeroed ? "Đặt lại mốc 0 ở đây" : "Đặt chỗ này làm mốc 0";
-    $("zero").disabled = !s.pose;
+    $("zero").textContent = s.checking ? `Đang đo ${s.checking.done}/${s.checking.frames}` : s.mount.zeroed ? "Đặt lại mốc 0 ở đây" : "Đặt chỗ này làm mốc 0";
+    $("zero").disabled = !s.pose || !!s.checking;
     if (s.link_error) notice(s.link_error); else if ($("notice").textContent.includes("robot")) notice("");
     drawPlan($("plan"), smooth ? { ...s, pose: smooth } : s);      // cùng một con số với phần chữ to
   }

@@ -4,6 +4,7 @@ import math
 import socket
 import threading
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -114,10 +115,32 @@ def test_zero_makes_the_current_place_read_zero_everywhere(tmp_path):
     assert run(again)["pose"]["angle_deg"] == pytest.approx(13.0, abs=0.5)
 
 
+def test_zero_forgets_where_the_object_was_before(tmp_path):
+    """Kê lại vật xong bấm ngay: khung hình chụp lúc chưa kê lẫn vào thì mốc 0 từng lệch 0,65°, mọi lần đo sau lệch theo."""
+    e = engine(tmp_path, {"angle": 8, "lateral": 60, "distance": 1200})
+    run(e, 11)
+    e.camera.place(angle=0, lateral=0, distance=1200)
+    run(e, 3)
+    e.zero()
+    assert abs(e.settings["mount"]["yaw"]) < 0.1 and abs(e.settings["mount"]["y"]) < 2
+
+
+def test_zero_is_refused_while_the_object_is_moving(tmp_path):
+    e = hooked(engine(tmp_path, FACING), lambda k: e.camera.place(angle=8 - 0.1 * k, lateral=0, distance=1200))
+    with pytest.raises(DeclarationError, match="giữ yên"):
+        e.zero()
+    assert e.settings["mount"]["yaw"] == 0.0
+
+
 def test_zero_needs_a_measurement(tmp_path):
     e = Engine(tmp_path, pace=False)
-    with pytest.raises(DeclarationError, match="mốc"):
+    with pytest.raises(DeclarationError, match="chưa đo được"):
         e.zero()
+    empty = engine(tmp_path)
+    run(empty, 2)
+    empty.camera.read = lambda timeout=2.0, frame=empty.camera.read(): replace(frame, depth=np.zeros_like(frame.depth))
+    with pytest.raises(DeclarationError, match="chưa đặt mốc 0 được"):
+        empty.zero()
 
 
 def test_height_and_tilt_follow_a_camera_that_is_moved(tmp_path):
@@ -369,7 +392,7 @@ def test_check_ends_at_once_when_the_camera_is_lost(tmp_path):
     assert e.checks()["rows"] == [] and run(e, 2)["checking"] is None
 
 
-@pytest.mark.parametrize("change", [lambda e: e.update("mount", {"y": 40}), lambda e: e.zero(),
+@pytest.mark.parametrize("change", [lambda e: e.update("mount", {"y": 40}), lambda e: e.clear_zero(),
                                     lambda e: e.update("demo", {"angle": 3}), lambda e: e.select("pallet-eur")])
 def test_check_ends_when_something_is_changed_meanwhile(tmp_path, change):
     def meddle(k):

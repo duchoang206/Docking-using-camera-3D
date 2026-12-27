@@ -119,12 +119,13 @@ def test_lidar_may_be_bolted_on_in_any_direction(tmp_path):
     assert len(uv) and uv[:, 0].mean() == pytest.approx(0.5, abs=0.1)     # hình vẫn nhìn về phía trước xe
 
 
-def test_zero_with_a_lidar_that_faces_backwards(tmp_path):
+def test_zero_with_a_lidar_that_faces_backwards(tmp_path, monkeypatch):
     """Lidar gắn quay lưng: góc của vật trong trục lidar nhảy qua lại giữa 180° và -180°, lấy trung bình thường là sai."""
     e = waiting(tmp_path)
     e.update("mount", {"yaw": 180})
     send(e, SyntheticLidar("3d-32", 1.6, 0.0, 0.0, mount=Mount(0.0, 0.0, 0.3, 0.0, 0.0, 180.0)), "3d-32", 4)
-    e._poses.extend([(1.6, 0.0, 0.002), (1.6, 0.0, -0.002)] * 4)           # nhiễu làm số đo dao động quanh 0
+    wobbling = {"poses": [(1.6, 0.0, 0.002), (1.6, 0.0, -0.002)] * 15}     # nhiễu làm số đo dao động quanh 0
+    monkeypatch.setattr(e, "_collect", lambda *_: wobbling)
     e.zero()
     s = send(e, SyntheticLidar("3d-32", 1.6, 0.0, 0.0, mount=Mount(0.0, 0.0, 0.3, 0.0, 0.0, 180.0), seed=5), "3d-32", 4)
     assert s["pose"] is not None and s["pose"]["angle_deg"] == pytest.approx(0.0, abs=0.4), e.settings["mount"]
