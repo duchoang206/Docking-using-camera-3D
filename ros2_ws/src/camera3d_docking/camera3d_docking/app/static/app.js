@@ -100,7 +100,7 @@ function showDock(s) {
   else if (bare) say(said, "hint", "", "Chỉ đo góc thì bỏ qua phần này. Muốn xe tự vào vật thì khai số đo của xe. ", setup());
   else if (d && d.state === "DOCKED") say(said, "said good", "check", result());
   else if (d && d.state === "FAILED") say(said, "said bad", "warn", d.message);
-  else if (plan.blocked) say(said, "hint", "", plan.blocked + " ", ...(plan.blocked.includes("Cài đặt") ? [setup()] : []));
+  else if (plan.blocked) say(said, "hint", "", plan.blocked + " ", ...(plan.problems.length || plan.blocked.includes("Cài đặt") ? [setup()] : []));
   else say(said, "said", "", d ? d.message : "");
 }
 
@@ -149,7 +149,7 @@ function paint(canvas, bitmap, outline, center) {
 
 // ---- nhận trạng thái
 function show(s) {
-  const wasOk = state && state.camera.ok, before = state && state.object && state.object.id;
+  const before = state && state.object && state.object.id;
   state = s;
   const cam = s.camera, link = $("link");
   link.className = "link " + (cam.ok ? "good" : "bad");
@@ -172,12 +172,12 @@ function show(s) {
     $("view-what").textContent = cam.lidar ? "Điểm lidar nhìn từ phía sau xe: càng gần càng sáng" : "Ảnh độ sâu: càng gần càng sáng";
     $("view-info").textContent = !cam.ok ? "" : cam.lidar ? `${number(cam.points)} điểm, ${number(s.ms)} ms mỗi vòng`
       : `${cam.size[0]} × ${cam.size[1]}, ${number(s.ms)} ms mỗi khung`;
-    $("distance-hint").textContent = `từ ${cam.lidar ? "lidar" : "camera"} tới mặt trước vật`;
+    $("distance-hint").textContent = `từ ${s.mount.x_mm ? "tâm xe" : cam.lidar ? "lidar" : "camera"} tới mặt trước vật`;
     $("demo").hidden = !cam.demo;
     $("demo-title").textContent = cam.name;
     $("demo-how").textContent = s.dock ? "Đây là chỗ xe xuất phát. Kéo là xe ra lại chỗ đó." : "Kéo để đổi vị trí thật của vật rồi so với số đo được.";
     $("plan-what").textContent = "Nhìn từ trên xuống. " + (s.dock && (s.dock.running || s.dock.state === "DOCKED") ? "Xe vẽ đúng cỡ đã khai." : "Kim cam chỉ hướng xe cần quay tới.");
-    if (cam.demo && !wasOk) fillDemo();
+    if (cam.demo && !filled) fillDemo().catch((ex) => { filled = false; notice(ex.message); });
     for (const [key, set] of Object.entries(cam.demo ? sliders : {})) set(cam.demo[key]);
     $("zero").textContent = s.checking ? `Đang đo ${s.checking.done}/${s.checking.frames}` : s.mount.zeroed ? "Đặt lại mốc 0 ở đây" : "Đặt chỗ này làm mốc 0";
     $("zero").disabled = !s.pose || !!s.checking;
@@ -189,7 +189,9 @@ function show(s) {
 
 // ---- camera ảo, lidar ảo
 const sliders = {};                                          // tên -> hàm đặt số, để theo kịp khi máy khác kéo
+let filled = false;                                          // camera ảo có thể đã bật từ trang khác, nên không chờ lúc nó vừa bật
 async function fillDemo() {
+  filled = true;
   const { values, fields } = await api("GET", "settings");
   $("sliders").replaceChildren(...fields.demo.map((f) => {
     const out = el("output");

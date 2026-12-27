@@ -122,6 +122,33 @@ def test_fsm_retreat_and_retry():
     assert backed_off >= 0.9 * p.retreat_distance
 
 
+@pytest.mark.parametrize("backward", [False, True])
+def test_fsm_straightens_up_while_backing_out_but_only_clear_of_the_object(backward):
+    """Đang xiên mà lùi thẳng thì càng lùi càng xa đường vào. Mũi xe còn sát vật thì chưa được xoay: càng sẽ quét vào."""
+    p = ctl.FsmParams(align_at=0.5, align_tol_y=0.02, retreat_distance=0.8, backward=backward)
+    fsm = ctl.DockingFSM(params=p)
+    fsm.start(0.0)
+    side = -1.0 if backward else 1.0              # xe lùi vào vật thì đứng phía bên kia, vẫn cùng hướng với đích
+    robot, t, close, away = (-0.52 * side, 0.12, math.radians(-25.0) * side), 0.0, [], []
+    while not fsm.retries and t < 30.0:
+        tgt = _target_in_robot(robot, (0.0, 0.0, 0.0))
+        v, w = fsm.step(t, tgt, 0.0)
+        if fsm.state == ctl.DockState.RETREAT and v * side < 0.0:
+            (close if fsm._remaining(tgt) < p.align_at + p.turn_clear else away).append(w)
+        robot, t = _step(robot, v, w), t + DT
+    assert close and max(map(abs, close)) < 1e-9
+    assert away and abs(math.degrees(robot[2])) < 3.0 and abs(robot[1]) < 0.35
+
+
+def test_fsm_backs_out_without_turning_when_it_does_not_know_the_object_size():
+    """Không khai ``align_at`` thì không biết lúc nào mũi xe đã ra khỏi vật: lùi thẳng như cũ."""
+    fsm = ctl.DockingFSM(params=ctl.FsmParams(retreat_distance=0.5))
+    fsm.start(0.0)
+    fsm.step(0.0, (1.5, 0.0, 0.3), 0.0)
+    turns = [fsm.step(0.05 * k, (1.5, 0.0, 0.3), 99.0)[1] for k in range(1, 60)]
+    assert fsm.state == ctl.DockState.RETREAT and turns[-1] == 0.0
+
+
 def test_fsm_contact_ends_docking_and_cancel_stops():
     fsm = ctl.DockingFSM(ctl.ControlLawParams(), ctl.FsmParams())
     fsm.start(0.0)

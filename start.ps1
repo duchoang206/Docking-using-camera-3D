@@ -99,7 +99,9 @@ if (-not $useDocker) {
 }
 
 $env:CAMERAS = "none"                                              # hình do cửa sổ này gửi vào, image khỏi cần SDK
-docker compose up -d --build --wait
+$files = @("-f", "compose.yaml")
+if ($env:ODOM_PORT) { $files += "-f", "compose.robot.yaml" }       # robot gửi odometry và gọi mã vật qua cổng UDP này
+docker compose @files up -d --build --wait
 $env:CAMERAS = $Camera -join " "
 if ($LASTEXITCODE) { Stop-WithMessage "Không khởi động được container. Xem lỗi ở trên, hoặc chạy: docker compose logs" }
 Write-Host "`nỨng dụng đang chạy trong Docker: $url"

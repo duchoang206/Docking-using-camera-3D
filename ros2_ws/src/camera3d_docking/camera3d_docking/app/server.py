@@ -230,8 +230,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _shown(self, spec, model) -> dict:
         """Vật, và xe dừng ở đâu khi vào vật đó."""
-        return {**view(model), "plan": self.engine.plan_for(spec, model).view(),
-                "robot": dock.shape(self.engine.settings["robot"])}
+        car = self.engine.settings["robot"]
+        return {**view(model), "plan": self.engine.plan_for(spec, model).view(), "robot": dock.shape(car),
+                "robot_ready": car["ready"]}
 
     def _preview(self, body, **_):
         spec = objects.check(_json(body))

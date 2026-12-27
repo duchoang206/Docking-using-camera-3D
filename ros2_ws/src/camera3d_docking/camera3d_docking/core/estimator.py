@@ -16,7 +16,7 @@ import numpy as np
 
 from .cloud import crop_box_mask, finite_points, fit_plane_ransac, leveling_transform, voxel_downsample
 from .geometry import T_from_xyz_yaw, inv_T, make_T, pose2d, so3_exp, transform_points, wrap_angle
-from .rays import RayView
+from .rays import RayView, SideLimits
 from .registration import IcpParams, front_support, icp_point_to_plane, ray_stops
 from .search import CorrelativeSearch, SearchParams
 
@@ -57,8 +57,8 @@ class QualityParams:
 
 @dataclass
 class EstimatorParams:
-    roi_min: tuple = (0.25, -1.5, 0.03)    # (x, y, z TRÊN SÀN) trong base_link
-    roi_max: tuple = (3.5, 1.5, 2.0)
+    roi_min: tuple = (0.25, -1.5, 0.03)    # (x, y, z TRÊN SÀN) trong base_link; camera nằm sau tâm xe thì x tính
+    roi_max: tuple = (3.5, 1.5, 2.0)       # từ camera, xem ``DockPoseEstimator.zone``
     floor_z: float = 0.0                   # độ cao sàn trong base frame
     voxel_size: float = 0.02
     min_points_per_voxel: int = 1
@@ -138,8 +138,19 @@ class DockPoseEstimator:
         self._only_front = template.planar or template.is_flat(p.icp.coverage_min_z)
         self.size = np.ptp(template.points, axis=0)      # (sâu, rộng, cao) của vật
         self._rng = np.random.default_rng(0)
-        self.last_scene = self._fov = self._misses = self._ends = None
+        self.last_scene = self._cuts = self._misses = self._ends = None
         self.reset()
+
+    def zone(self, camera_pos_base=None):
+        """Hai góc (x, y, z) của vùng tìm vật, trong base_link.
+
+        Xe nâng có bánh dưới càng thì tâm xe ở trước camera tới 0,9 m. Vùng lùi theo camera, nếu không vật mới tới
+        ngang tâm xe đã bị bỏ, và xe phải đi mò theo bánh xe cả mét dù camera còn thấy rõ.
+        """
+        p, back = self.params, 0.0
+        if camera_pos_base is not None:
+            back = min(0.0, float(np.reshape(camera_pos_base, 3)[0]))
+        return tuple((x + back, y, p.floor_z + z) for x, y, z in (p.roi_min, p.roi_max))
 
     def front_distance(self, camera_pos_base, T_base_obj) -> float:
         """Camera còn cách mặt trước vật bao xa, dọc hướng tiến vào (m; âm: đã qua mặt trước)."""
@@ -174,16 +185,8 @@ class DockPoseEstimator:
         inside = (a >= lo) & (a <= hi)
         seen = inside.all(axis=1) if hi[1] - lo[1] > 1e-3 else inside[:, 0]       # lidar 2D: mọi tia cùng độ cao
         seen &= np.linalg.norm(F - np.reshape(camera_pos_base, (1, 3)), axis=1) > self.params.min_range
-        seen &= crop_box_mask(F, self.params.roi_min, self.params.roi_max)
+        seen &= crop_box_mask(F, *self.zone(camera_pos_base))
         return float(seen.mean()) >= min_visible
-
-    @staticmethod
-    def _view_angles(points_base, camera_pos_base):
-        """Góc phương vị (rad) ngoài cùng bên phải và bên trái mà camera thấy; None nếu không đủ điểm."""
-        P = np.asarray(points_base, dtype=np.float32).reshape(-1, 3)[::3]
-        d = finite_points(P)[:, :2] - np.asarray(camera_pos_base, dtype=np.float32).reshape(3)[:2]
-        a = np.arctan2(d[:, 1], d[:, 0])
-        return (float(a.min()), float(a.max())) if len(a) > 100 else None
 
     # ------------------------------------------------------------------ cân bằng sàn
     def reset(self) -> None:
@@ -200,11 +203,10 @@ class DockPoseEstimator:
         tilt = math.degrees(float(np.linalg.norm(self._lev[:2])))
         return {"valid": self._lev_valid, "fresh": self._lev_fresh, "tilt_deg": tilt, "dz": float(self._lev[2])}
 
-    def _update_leveling(self, P) -> bool:
+    def _update_leveling(self, P, lo, hi) -> bool:
         p = self.params
-        ylim = max(abs(p.roi_min[1]), abs(p.roi_max[1]))
-        m = ((np.abs(P[:, 2] - p.floor_z) < p.floor_band) & (P[:, 0] > p.roi_min[0])
-             & (P[:, 0] < p.roi_max[0]) & (np.abs(P[:, 1]) < ylim))
+        m = ((np.abs(P[:, 2] - p.floor_z) < p.floor_band) & (P[:, 0] > lo[0]) & (P[:, 0] < hi[0])
+             & (np.abs(P[:, 1]) < max(abs(lo[1]), abs(hi[1]))))
         band = P[m]
         if len(band) < p.floor_min_inliers:
             return False
@@ -227,7 +229,7 @@ class DockPoseEstimator:
         self._lev_valid = True
         return True
 
-    def preprocess(self, points_base, level: bool = True) -> np.ndarray:
+    def preprocess(self, points_base, level: bool = True, camera_pos_base=None) -> np.ndarray:
         """Cân bằng sàn + cắt ROI (xóa sàn) + voxel. Trả (M,3) float64.
 
         ``level=False``: giữ cân bằng đã có (camera đã chui vào pallet thì "sàn" thấy được là ván đáy).
@@ -237,13 +239,12 @@ class DockPoseEstimator:
         self._dense = P[:0]
         if len(P) == 0:
             return np.zeros((0, 3))
+        lo, hi = self.zone(camera_pos_base)
         if level and p.floor_leveling and self._frame % max(1, p.floor_update_every) == 0:
-            self._lev_fresh = self._update_leveling(P)      # False: sàn không còn ở chỗ đã khai
+            self._lev_fresh = self._update_leveling(P, lo, hi)      # False: sàn không còn ở chỗ đã khai
         self._frame += 1
         if self._lev_valid:
             P = transform_points(self.leveling_T, P)
-        lo = (p.roi_min[0], p.roi_min[1], p.floor_z + p.roi_min[2])
-        hi = (p.roi_max[0], p.roi_max[1], p.floor_z + p.roi_max[2])
         self._dense = P[crop_box_mask(P, lo, hi)]
         Q, _ = voxel_downsample(self._dense, p.voxel_size, p.min_points_per_voxel)
         return Q.astype(np.float64)
@@ -406,22 +407,23 @@ class DockPoseEstimator:
 
     def _icp(self, S, T0, cam):
         return icp_point_to_plane(S, self.template, T0, self.params.icp, nn=self.nn,
-                                  camera_pos_base=cam, dense=self._dense, fov=self._fov, misses=self._misses,
+                                  camera_pos_base=cam, dense=self._dense, cuts=self._cuts, misses=self._misses,
                                   ends=self._ends)
 
     # ------------------------------------------------------------------ xử lý 1 khung
-    def process(self, points_base, camera_pos_base=None, prior_T_base_obj=None,
-                search: bool = True, view=None, wary: bool = False) -> Detection:
+    def process(self, points_base, camera_pos_base=None, prior_T_base_obj=None, search: bool = True, view=None,
+                wary: bool = False, R_base_optical=None) -> Detection:
         """``search=False``: chỉ bám quanh ``prior``, không tìm lại (xem ``front_in_view``). ``wary``: vừa mất dấu khi
         camera ở sát vật và không biết robot đã đi tiếp bao xa (xem ``_one_row_off``).
 
         ``view`` (``DepthFrame.view``): biết giới hạn khung hình thì vật cao đứng gần, đỉnh ở ngoài ảnh, vẫn đo được.
-        Lidar (``LidarFrame.view``) còn cho biết từng tia dừng ở đâu.
+        Lidar (``LidarFrame.view``) còn cho biết từng tia dừng ở đâu. ``R_base_optical``: hướng camera, dùng khi không có
+        ``view``; không biết thì mép vật rơi vào dải mù của camera stereo vẫn bị tưởng là mép thật (``SideLimits``).
         """
         p = self.params
         tm = {}
         t0 = time.perf_counter()
-        S = self.preprocess(points_base, level=search)
+        S = self.preprocess(points_base, level=search, camera_pos_base=camera_pos_base)
         level, unlevel = self.leveling_T, inv_T(self.leveling_T)
         lidar = hasattr(view, "ends")
 
@@ -449,7 +451,13 @@ class DockPoseEstimator:
             cam = np.asarray(camera_pos_base, dtype=float)
             if self._lev_valid:
                 cam = transform_points(self.leveling_T, cam.reshape(1, 3))[0]
-            self._fov = None if p.wide_view else self._view_angles(points_base, camera_pos_base)
+            if p.wide_view:
+                self._cuts = None
+            else:
+                if view is not None and not lidar:
+                    R_base_optical = view.T_base_optical[:3, :3]
+                sides = SideLimits(points_base, camera_pos_base, R_base_optical)
+                self._cuts = lambda *ends: sides.cuts(*(transform_points(unlevel, E) for E in ends))
 
         # --- 1) chế độ bám: ICP từ pose dự đoán
         lidar, T0 = lidar or self.template.planar, None
@@ -485,7 +493,8 @@ class DockPoseEstimator:
 
         # --- 2) chế độ tìm kiếm toàn cục (có thể gặp vật khác nên luôn đòi thấy hốc trống)
         t1 = time.perf_counter()
-        hyps = self.searcher.search(S, p.roi_min[:2], p.roi_max[:2])
+        lo, hi = self.zone(camera_pos_base)
+        hyps = self.searcher.search(S, lo[:2], hi[:2])
         tm["search"] = 1000 * (time.perf_counter() - t1)
         det.mode = "search"
         if not hyps:

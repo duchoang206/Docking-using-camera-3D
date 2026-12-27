@@ -26,7 +26,8 @@ ROBOT = (
           hint="chưa đánh dấu thì chỉ cho xe ảo chạy, không cho xe thật chạy"),
     Field("side", "Xe vào vật bằng", "front", type="choice", choices=(("front", "Đầu xe"), ("back", "Đuôi xe")),
           hint="phía có camera"),
-    Field("front", "Tâm xe tới mép phía vào", 300.0, 0.0, 3000.0, hint="tâm xe: giữa hai bánh lái; có càng thì tới lưng càng"),
+    Field("front", "Tâm xe tới mép phía vào", 300.0, -2500.0, 3000.0,
+          hint="tâm xe: giữa hai bánh cố định; có càng thì tính tới lưng càng, bánh nằm dưới càng thì nhập số âm"),
     Field("back", "Tâm xe tới mép phía kia", 500.0, 0.0, 3000.0),
     Field("width", "Rộng xe", 700.0, 100.0, 3000.0),
     Field("height", "Cao xe", 1200.0, 50.0, 4000.0),
@@ -43,6 +44,7 @@ ROBOT = (
 # Số mẫu để thử với xe ảo và để sửa lại cho nhanh; ``ready`` tắt vì chưa phải số của xe thật.
 ROBOTS = (
     ("Xe nâng có càng", {f.key: f.default for f in ROBOT}),
+    ("Xe nâng, bánh dưới càng", {f.key: f.default for f in ROBOT} | {"front": -900.0, "back": 1600.0}),
     ("Xe thấp chui gầm", {"ready": False, "front": 450.0, "back": 450.0, "width": 600.0, "height": 250.0, "forks": False,
                           "low": 250.0, "high": 420.0}),
     ("Xe thường, dừng trước vật", {"ready": False, "front": 350.0, "back": 350.0, "width": 500.0, "height": 400.0,
@@ -52,10 +54,14 @@ ROBOTS = (
 TITLES = {"WAIT_DETECTION": "Đang tìm vật", "APPROACH": "Đang vào", "BLIND": "Đang vào, đoạn cuối",
           "RETREAT": "Đang lùi ra để vào lại", "DOCKED": "Đã vào đúng chỗ", "FAILED": "Không vào được", "IDLE": "Đã dừng"}
 CLOSE, STRAIGHT = 0.10, 1.0      # mũi xe còn cách mặt vật CLOSE (m) thì phải thẳng rồi, và cần STRAIGHT (m) để lấy thẳng
+SETTLE = 0.3                     # dừng trước mặt thì thêm chừng này: không được nắn tiếp trong lúc đi vào vật
 CAMERA_NEAR, CAMERA_FAR = 1.0, 2.6                       # lúc bắt đầu camera nên cách mặt vật trong khoảng này (m)
 # Lệch hơn chừng này (m, độ) thì không vào. Không có odometry thì phải gần thẳng sẵn: bẻ lái gắt là vật ra khỏi hình.
 MAX_SIDE, MAX_ANGLE = 0.35, 25.0
 MAX_SIDE_BY_SIGHT, MAX_ANGLE_BY_SIGHT = 0.10, 10.0
+# Đang lái mà không thấy vật thì giữ vị trí theo odometry chừng này giây: máy trạng thái tự lo việc mất dấu, và lùi ra
+# cũng cần biết mình đang ở đâu.
+HOLD = 15.0
 
 
 @dataclass(frozen=True)
@@ -66,7 +72,7 @@ class Plan:
     start: float                 # tâm xe khi bắt đầu vào, cùng trục
     reach: float                 # tâm xe tới chỗ nhô ra xa nhất ở phía vào (mũi càng, hoặc mép xe)
     needs_odom: bool             # đoạn cuối camera quá gần, phải đi theo odometry
-    align_at: float = 0.0        # còn cách điểm dừng chừng này thì phải thẳng hàng rồi; 0: không cần
+    align_at: float = CLOSE      # còn cách điểm dừng chừng này thì phải thẳng hàng rồi
     tol_y: float = 0.03
     tol_yaw_deg: float = 2.0
     clear: float | None = None   # khe hở nhỏ nhất hai bên càng hoặc hai bên xe
@@ -128,6 +134,15 @@ def _mm(v: float) -> str:
     return f"{1000 * v:.0f} mm"
 
 
+def _odd_body(car: dict) -> list:
+    """Vấn đề của số đo thân xe, khi các số không thể cùng đúng."""
+    if car["front"] < 0 and not car["forks"]:
+        return ["Tâm xe tới mép phía vào chỉ âm khi xe có càng và bánh nằm dưới càng"]
+    if car["front"] + car["back"] < 0.1:
+        return [f"Tâm xe tới hai mép cộng lại phải ra chiều dài thân xe, đang là {_mm(car['front'] + car['back'])}"]
+    return []
+
+
 def _with_forks(space: _Space, way: dict, car: dict) -> tuple:
     """(khe hở, độ cao lúc vào, độ cao nâng, vấn đề, lưu ý) khi xỏ càng."""
     y, thick = (car["fork_outer"] - car["fork_width"]) / 2, car["fork_thick"]
@@ -187,23 +202,27 @@ def plan(spec: dict, model, robot: dict, camera_x: float = 0.0) -> Plan:
     goal = {"fork": -(way["gap"] + car["front"]), "under": depth / 2 + way["offset"], "front": -(way["gap"] + reach)}[kind]
     enter = goal + reach                                     # mũi xe vào sâu trong vật bao nhiêu
     clear = lift_in = lift_up = None
-    problems, notes = [], []
-    if kind == "fork" and not forks:
-        problems.append("Xe chưa có càng: vào Cài đặt, phần Xe, đánh dấu Xe có càng rồi nhập cỡ càng")
-    elif kind != "front":
+    problems, notes = _odd_body(car), []
+    if not problems and kind == "fork" and not forks:
+        problems = ["Xe chưa có càng: vào Cài đặt, phần Xe, đánh dấu Xe có càng rồi nhập cỡ càng"]
+    elif not problems and kind != "front":
         check = _with_forks if kind == "fork" else _underneath
         clear, lift_in, lift_up, problems, notes = check(_Space(model, enter), way, car)
     if kind == "fork" and not problems and spec["kind"] != "scan" and enter > depth + 0.01:
         notes.append(f"Càng thò ra sau vật {_mm(enter - depth)}: phía sau phải trống")
-    tip = way["start"] or max(CLOSE + STRAIGHT, CAMERA_NEAR + camera_x - reach)
+    if forks and camera_x > car["front"] + 0.15:
+        notes.append(f"Camera đang khai nằm trước lưng càng {_mm(camera_x - car['front'])}, giữa hai càng. Không phải vậy thì "
+                     f"vào Cài đặt sửa ô Nằm trước tâm xe (gắn ngay lưng càng thì nhập {robot['front']:.0f})")
+    run_up = CLOSE + STRAIGHT + (SETTLE if kind == "front" else 0.0)
+    tip = way["start"] or max(run_up, CAMERA_NEAR + camera_x - reach)
     if tip < 0.9 * STRAIGHT:
-        notes.append(f"Quãng lấy thẳng hàng chỉ {_mm(tip)} là ngắn: nên bắt đầu từ {_mm(CLOSE + STRAIGHT)}")
+        notes.append(f"Quãng lấy thẳng hàng chỉ {_mm(tip)} là ngắn: nên bắt đầu từ {_mm(run_up)}")
     if tip + reach - camera_x > CAMERA_FAR:
         notes.append(f"Lúc bắt đầu camera cách vật {_mm(tip + reach - camera_x)}, xa quá nên dễ không nhận ra vật")
     tight = None if clear is None or clear < 0 else 0.6 * clear
     return Plan(
-        kind, goal, -(tip + reach), reach, needs_odom=-goal - camera_x < max(0.30, 0.6 * width),
-        align_at=enter + CLOSE if enter > 0 else 0.0,
+        kind, goal, -(tip + reach), reach, needs_odom=-goal - camera_x < max(0.30, 0.65 * width),
+        align_at=max(enter, 0.0) + CLOSE,
         tol_y=0.03 if tight is None else min(0.03, max(0.005, tight)),
         tol_yaw_deg=2.0 if tight is None else min(2.0, max(0.4, math.degrees(tight / max(enter, 0.1)))),
         clear=clear, lift_in=lift_in, lift_up=lift_up,

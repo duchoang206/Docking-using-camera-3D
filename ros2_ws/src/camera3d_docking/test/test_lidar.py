@@ -556,6 +556,12 @@ def test_lidar_may_be_turned_or_hung_upside_down(kind, mount):
     assert abs(x - 1.5) < 0.008 and abs(y - 0.06) < 0.008 and abs(math.degrees(yaw) - 8.0) < 0.6
 
 
+def test_lidar_behind_the_robot_centre_measures_an_object_at_the_centre():
+    det, dx, dy, dyaw = measure("pallet", "3d-32", Mount(-0.8, 0.0, 0.30), 0.1, 0.05, 4.0, scans=6)
+    assert det.status == Status.OK, det.message
+    assert abs(dx) < 8 and abs(dy) < 8 and abs(dyaw) < 0.6
+
+
 def test_lidar_finds_the_object_behind_a_robot_that_backs_in():
     mount, beams, rng = Mount(-0.2, 0.0, 0.30, 0.0, 0.0, 0.0), lidar.MODELS["3d-32"], np.random.default_rng(4)
     pipe = lidar.LidarPipeline(model("pallet").template, beams, mount, backward=True)

@@ -95,6 +95,7 @@ class FsmParams:
     align_at: float = 0.0
     align_tol_y: float = 0.03
     align_tol_yaw_deg: float = 2.0
+    turn_clear: float = 0.3           # lùi ra xa hơn align_at chừng này (m) thì mũi xe hết vướng vật, xoay được
 
 
 class DockingFSM:
@@ -143,6 +144,14 @@ class DockingFSM:
         self._w = min(max(w, self._w - dw), self._w + dw)
         return self._v, self._w
 
+    def _straighten(self, target) -> float:
+        """ω để vừa lùi vừa xoay về thẳng đường vào: đang xiên mà lùi thẳng thì càng lùi càng lệch. 0 khi mũi xe còn sát
+        vật hoặc còn ở trong (xoay là quét vào nó), khi không biết điều đó, và khi không biết vật ở đâu."""
+        p = self.p
+        if target is None or p.align_at <= 0.0 or self._remaining(target) < p.align_at + p.turn_clear:
+            return 0.0
+        return min(max(-2.0 * path_error(*target, backward=p.backward).heading, -0.3), 0.3)
+
     def _fail_or_retry(self, now: float, reason: str) -> None:
         if self.retries < self.p.max_retries:
             self._retreated = 0.0
@@ -188,7 +197,7 @@ class DockingFSM:
                 self._set(DockState.WAIT_DETECTION, now, "Thử tiếp cận lại")
                 self._v = self._w = 0.0
                 return 0.0, 0.0
-            return self._limit(sign * p.retreat_speed, 0.0, dt)
+            return self._limit(sign * p.retreat_speed, self._straighten(target_base), dt)
 
         # APPROACH / BLIND
         if target_base is None:

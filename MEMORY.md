@@ -20,7 +20,7 @@ Một bộ nhận dạng, ba cách dùng:
 
 | Cách dùng | Dành cho | Khởi chạy | Kết quả ra |
 |---|---|---|---|
-| Ứng dụng đo góc lệch | Cắm camera là có số, robot tự lái | `start.bat` hoặc `./start.sh` | Trang web cổng 8765, UDP, HTTP, cổng nối tiếp |
+| Ứng dụng đo góc lệch | Cắm camera là có số. Khai thêm cỡ xe thì robot gọi mã vật, ứng dụng lái xe vào | `start.bat` hoặc `./start.sh` | Trang web cổng 8765, UDP, HTTP, cổng nối tiếp |
 | Lệnh `live` | Robot không có ROS | `python -m camera3d_docking.tools.live` | Tọa độ và lệnh tốc độ `v`, `w` qua UDP, cổng nối tiếp |
 | ROS 2 Jazzy | Robot có ROS 2, có hoặc không có Nav2 | `ros2 launch camera3d_docking docking.launch.py` | Topic `detected_dock_pose`, `cmd_vel` |
 
@@ -39,11 +39,11 @@ Các yêu cầu đã nhận, theo thứ tự:
 | Một phần mềm đóng gói sẵn: nhập thông tin, cắm camera vào là biết góc lệch | Xong: `start.bat`, `start.sh` |
 | Đóng gói Docker thành một ứng dụng, khai báo được pallet hay bất kỳ vật gì | Xong: tám loại khai báo |
 | README chi tiết, có ảnh minh họa và cách dùng | Xong |
-| Lưu mọi hình đã tạo và kiến thức vào `knowledge/` | Xong: 140 hình |
+| Lưu mọi hình đã tạo và kiến thức vào `knowledge/` | Xong: 144 hình |
 | Một phần riêng cho point cloud từ lidar | Xong: bốn loại lidar |
 | Gộp vào `main` | Xong ngày 25/12/2026 |
 | Thử với camera 3D thật ngày 28/12/2026 và đo góc bằng thước; đóng gói bài chấm điểm; tối ưu thêm | Phần mềm xong: trang **Đo kiểm**, `benchmark --d435`, `benchmark --do-kiem`, mỗi khung 25 ms, chịu được nhiễu giống D435. Chờ đo thật |
-| Khai thông số của pallet, trolley rồi robot tự hiểu mà dock, như RCS-2000 của Hikrobot | Đang làm, xem [KE_HOACH.md](KE_HOACH.md#dock-theo-thông-số-khai-báo-như-rcs-2000) |
+| Khai thông số của pallet, trolley rồi robot tự hiểu mà dock, như RCS-2000 của Hikrobot | Phần mềm xong: khai xe, mã vật, ba cách vào, `POST /api/dock`. Đạt trong mô phỏng, chưa thử xe thật ([README, bước 7](README.md#bước-7-cho-xe-tự-vào-vật)) |
 | Kế hoạch nằm trên GitHub để AI agent trên PC đọc là hiểu ngay việc phải làm | Xong: [KE_HOACH.md](KE_HOACH.md) |
 
 Cách làm hợp với chủ dự án:
@@ -71,17 +71,18 @@ Chưa biết, tới lúc cần mới hỏi: đời máy RealSense, loại lidar,
 | `feat/docking-app` | Đã gộp hết vào `main`. Không làm việc trên đây nữa |
 | `feat/segmentation-mask` | Thử nghiệm mặt nạ AI ngày 17/11/2026, **chưa gộp**. Gộp vào `main` bây giờ sẽ xung đột 9 file. `main` đã nhận đúng 40/40 ở những cảnh mà nhánh này định sửa, nên chỉ cần tới nó khi cảnh thật vẫn bị nhầm |
 
-Lịch sử: 17/11/2026 là bản gốc chỉ có ROS 2 và Gazebo. 23 đến 24/12/2026 thêm PID, đọc camera không cần ROS, ứng dụng web, Docker, lidar, và sửa lõi nhận dạng để chịu được đồ đạc quanh vật. 27 đến 28/12/2026 thêm nhiễu giống camera thật để thử, bám vật qua khung hình nhiễu, trang Đo kiểm, và chạy nhanh hơn.
+Lịch sử: 17/11/2026 là bản gốc chỉ có ROS 2 và Gazebo. 23 đến 24/12/2026 thêm PID, đọc camera không cần ROS, ứng dụng web, Docker, lidar, và sửa lõi nhận dạng để chịu được đồ đạc quanh vật. 27 đến 28/12/2026 thêm nhiễu giống camera thật để thử, bám vật qua khung hình nhiễu, trang Đo kiểm, chạy nhanh hơn, và phần khai xe để ứng dụng tự lái vào vật theo mã.
 
 ### Đã kiểm chứng
 
 | Phần | Cách kiểm chứng | Kết quả |
 |---|---|---|
-| Bộ kiểm thử trên Windows, cài đúng như README | `python -m pytest -n 6 test`, 28/12/2026 | 559 đạt, 0 hỏng, 8 bỏ qua (cần ROS, Linux hoặc numpy của apt), khoảng 5 phút |
+| Bộ kiểm thử trên Windows, cài đúng như README | `python -m pytest -n 6 test`, 28/12/2026 | 676 đạt, 0 hỏng, 8 bỏ qua (cần ROS, Linux hoặc numpy của apt), khoảng 5 phút |
 | Bộ kiểm thử trên Linux, trong Docker, không có ROS | 24/12/2026 | 485 đạt, 0 hỏng |
-| Node ROS 2 | Chạy với `rclpy` giả viết tạm (không có trong repo), 28/12/2026 | 30 đạt. Không thay được lần chạy với ROS thật |
-| Giao diện web | Trình duyệt thật bấm tự động 41 bước qua mọi màn hình, chạy thẳng trên Windows và trong Docker trên Linux | 41/41 |
+| Node ROS 2 | Chạy với `rclpy` giả viết tạm (không có trong repo), 28/12/2026 | 31 đạt. Không thay được lần chạy với ROS thật |
+| Giao diện web | Trình duyệt thật bấm tự động 53 bước qua mọi màn hình, chạy thẳng trên Windows, 28/12/2026. Bản trước cũng đã thử trong Docker trên Linux | 53/53 |
 | Chịu nhiễu giống D435 | 432 chỗ đứng ghi sẵn ở ba mức nhiễu tốt, thường gặp, xấu; có cả vật khác để thử nhầm | Đúng vật: nhận 412, 391, 315 trên 504 khung. Vật khác: nhận nhầm 0, 0, 6 trên 360 khung |
+| Ứng dụng tự lái vào vật theo số đo đã khai | Vòng kín: camera ảo, xe có trễ, odometry trôi 0,5° mỗi mét, bánh sai 1%. Bắt đầu lệch tới 35 cm, 25° | [Mục 16](#16-số-để-so-sau-khi-sửa-thuật-toán): nhiễu nhẹ 78/80, nhiễu giống D435 40/40 lượt tới đích, lệch ngang tối đa 3,3 mm, góc tối đa 1°. Hai lượt kia bị từ chối vì lúc bắt đầu vật nằm ngoài hình |
 | Diễn tập buổi đo kiểm | Camera ảo nhiễu giống D435, lắp lệch ngẫu nhiên tới 1°: đặt mốc 0 rồi đo 0°, 5°, −10° ở quãng 1 đến 1,3 m | Mức thường gặp: góc sai tối đa 0,3° |
 | Độ chính xác, tự lái | Camera ảo, lidar ảo | [Mục 16](#16-số-để-so-sau-khi-sửa-thuật-toán) |
 | Gazebo | 17/11/2026, **với bản gốc**, trước khi sửa lõi | 4/4 tới đích, ngang ≤ 0,3 cm, góc ≤ 1,8° |
@@ -90,6 +91,7 @@ Lịch sử: 17/11/2026 là bản gốc chỉ có ROS 2 và Gazebo. 23 đến 24
 
 - Camera RealSense, Orbbec, OAK-D thật. RealSense mới thử bằng file ghi tạo bởi SDK của Intel; Orbbec và OAK-D mới thử gọi SDK thật khi không cắm máy nào.
 - Lidar thật và driver ROS của nó.
+- Phần tự lái vào vật trên xe thật: chiều của `v`, `w`, độ trễ, odometry thật, xe có bánh lái (xe nâng).
 - `colcon build`, `ros2 launch`, kiểm thử với `rclpy` thật, Nav2, Gazebo **ở phiên bản hiện tại**.
 - Docker Desktop trên Windows, và phần tự cài `uv` bằng winget trong `start.ps1`.
 - Chương trình ESP32 (`knowledge/bai-toan/esp32_docking/esp32_docking.ino`) chưa nạp vào mạch thật.
@@ -154,6 +156,7 @@ Kết quả thật khác mô phỏng thì ghi số vào file này, kèm điều 
 | Windows | Bấm đúp `start.bat`. Camera khác: `.\start.bat orbbec`, `.\start.bat oakd`. Không qua Docker: `.\start.bat -NoDocker` |
 | Ubuntu, trong Docker | `./start.sh`, `./start.sh orbbec` |
 | Cho máy khác trong mạng mở | Đặt `BIND=0.0.0.0` trước khi chạy. Không có mật khẩu nên chỉ dùng trong mạng tin cậy |
+| Robot gửi odometry và gọi mã vật vào Docker | Chạy với `BIND=0.0.0.0` và `ODOM_PORT=5006`: hai kịch bản khởi động ghép thêm `compose.robot.yaml` để mở cổng UDP. Trong ứng dụng khai *Nhận odometry ở cổng UDP* là 5006 |
 | Tắt, xem lỗi | `docker compose stop`, `docker compose logs -f` |
 
 **Chạy không cần Docker, không cần ROS** (Python 3.12, nên dùng môi trường ảo riêng):
@@ -179,7 +182,8 @@ python -m pytest -n 6 test                                    # mọi kiểm th�
 | `benchmark`, thêm `--quick`, `--scene row_load`, `--lidar 3d-16` | Đo độ chính xác |
 | `benchmark --d435 typical` (hoặc `good`, `poor`) | Như trên, với nhiễu giống camera RealSense D435 |
 | `benchmark --do-kiem do-goc-lech.zip` | Chấm lại hình thật đã ghi ở trang Đo kiểm: sai số lúc đo và sai số của mã hiện tại. Nhận cả thư mục dữ liệu; trong Docker là `docker compose exec app python -m camera3d_docking.tools.benchmark --do-kiem /data` |
-| `sim_docking --runs 10 --scene row_load` | Mô phỏng cả vòng kín tới lúc dừng |
+| `sim_docking --runs 10 --scene row_load` | Mô phỏng cả vòng kín tới lúc dừng, bằng số của node ROS |
+| `sim_docking --runs 10 --way fork` | Như trên, nhưng vào đúng như ứng dụng: `fork`, `wheels` (xe có bánh dưới càng), `under`, `front`. Thêm `--d435 typical` để có nhiễu giống camera thật, 10 lượt mất chừng 6 phút |
 | `camera_bridge` | Đọc camera ở máy này, gửi vào ứng dụng trong Docker |
 | `lidar_bridge --lidar 3d-16 --topic /velodyne_points` | Đưa lidar từ ROS 2 (hoặc `--file`) vào ứng dụng |
 
@@ -213,7 +217,7 @@ ros2_ws/src/camera3d_docking/
 │   └── tools/              các lệnh ở mục 5
 ├── config/                 estimator.yaml, controller.yaml, nav2_docking.yaml
 ├── launch/  templates/  rviz/
-└── test/                   34 file kiểm thử
+└── test/                   36 file kiểm thử
 ros2_ws/src/camera3d_docking_sim/    thế giới Gazebo, robot mẫu, kịch bản chạy tự động
 ```
 
@@ -230,14 +234,24 @@ Các file trong `core/`, theo thứ tự dữ liệu đi qua:
 | `template.py` | `Template`: điểm và pháp tuyến bề mặt của vật |
 | `search.py` | Tìm thô bằng FFT |
 | `registration.py` | ICP và các chỉ số chất lượng |
-| `rays.py` | Tia đi qua chỗ nào, dừng ở đâu |
+| `rays.py` | Tia đi qua chỗ nào, dừng ở đâu; mép nào là mép vật, mép nào do hình bị cắt (`SideLimits`) |
 | `estimator.py` | `DockPoseEstimator`, `Status`, `QualityParams`, hàm `_judge` quyết định tin hay không |
 | `kalman.py` | Lọc vị trí vật trong hệ cố định |
 | `pipeline.py` | `DockingPipeline`, `DockFix`, `OdomBuffer`: gộp mọi bước cho robot không có ROS |
 | `pid.py`, `control.py` | PID hai tầng; luật Park–Kuipers và máy trạng thái `DockingFSM` |
 | `protocol.py`, `fileio.py` | Dòng `$DOCK`, `$ODOM`, JSON; đọc PCD, STL, OBJ |
 
-Các file trong `app/`: `engine.py` là luồng đo và mọi thao tác, `server.py` là HTTP, `objects.py` là các loại vật khai báo, `check.py` là trang Đo kiểm (đáp án từ thước, thống kê, lưu và chấm lại), `picture.py` vẽ ảnh. Giao diện: `static/app.js` (trang Đo), `declare.js` (Vật), `check.js` (Đo kiểm), `settings.js` (Cài đặt).
+Các file trong `app/`:
+
+| File | Có gì |
+|---|---|
+| `engine.py` | Luồng đo và mọi thao tác: chọn vật, đặt mốc, gọi xe vào, dừng, gửi kết quả |
+| `server.py` | HTTP |
+| `objects.py` | Các loại vật khai báo; mã vật và cách xe vào (`WAYS`, `DOCK`) |
+| `dock.py` | Khai báo xe (`ROBOT`, `ROBOTS`); `plan()` tính chỗ dừng, độ cao càng, khe hở; `Run` là một lượt vào vật; `VirtualCar` là xe ảo |
+| `check.py` | Trang Đo kiểm: đáp án từ thước, thống kê, lưu và chấm lại |
+| `picture.py` | Vẽ ảnh |
+| `static/` | `app.js` (trang Đo), `declare.js` (Vật), `check.js` (Đo kiểm), `settings.js` (Cài đặt), `plan.js` (hình nhìn từ trên), `enter.js` (hình *Xe dừng ở đây*) |
 
 Muốn mở rộng:
 
@@ -247,6 +261,8 @@ Muốn mở rộng:
 | Loại lidar | `MODELS` trong `core/lidar.py`, `MOUNTS` trong `cameras/lidar.py`, `SETTINGS` trong `app/engine.py` |
 | Loại vật khai báo | Chỉ `KINDS` trong `app/objects.py`. Giao diện tự dựng ô nhập từ bảng này |
 | Ô cài đặt | Chỉ `SETTINGS` trong `app/engine.py` |
+| Ô khai báo xe, mẫu xe có sẵn | `ROBOT`, `ROBOTS` trong `app/dock.py` |
+| Cách xe vào vật | `WAYS`, `DOCK` trong `app/objects.py`; `plan()` trong `app/dock.py`; hình vẽ trong `static/enter.js` |
 | Trạng thái báo cho người dùng | `Status` trong `core/estimator.py` và `ADVICE` trong `app/engine.py` |
 
 ---
@@ -269,7 +285,9 @@ Nhầm dấu là lỗi dễ gặp nhất khi nối với robot.
 | `remaining` | Quãng còn lại tới điểm dừng, dương là chưa tới |
 | `distance_mm` | Từ tâm xe tới mặt trước vật, đo vuông góc với mặt đó. Chưa khai vị trí lắp thì là từ camera |
 | `goal` | Chỗ `base_link` phải dừng, tính trong hệ của vật. `(-0.35, 0, 0)`: dừng trước mặt vật 35 cm. x dương: đi vào trong |
-| `staging` | Điểm chuẩn bị, đứng thẳng trước vật, cách mặt vật 1,6 m |
+| `staging` | Điểm chuẩn bị, đứng thẳng trước vật, cách mặt vật 1,6 m. Trong ứng dụng là chỗ bắt đầu vào do `plan()` tính |
+| `v`, `w` | Tốc độ xe phải chạy: m/s, âm là lùi; rad/s, dương là quay trái |
+| "Đầu xe" trong ứng dụng | Luôn là **phía vào vật**. Xe vào bằng đuôi thì chỉ đổi dấu ở chỗ nhận và gửi: odometry cộng nửa vòng, `v` đổi dấu, tọa độ qua `dock.turned()` |
 | `Mount.pitch_deg`, `yaw_deg` | `pitch_deg` dương: chúc xuống. `yaw_deg` = 180: nhìn ra sau |
 | `stamp` | Lúc **chụp** hình, theo `time.monotonic()`, không phải lúc xử lý xong |
 
@@ -288,7 +306,7 @@ Nhầm dấu là lỗi dễ gặp nhất khi nối với robot.
 
 Các số ở bước 3, 4, 5 là cho vật từ 40 cm trở lên. Vật nhỏ hơn thì `EstimatorParams.for_object` co các ô lưới, khoảng dò lại theo cỡ vật. `DockPoseEstimator`, `DockingPipeline`, `live` và node ROS 2 đều tự làm việc này.
 
-Quá gần thì mặt trước ra khỏi hình: chương trình ngừng tìm, giữ vị trí cũ và đi tiếp bằng odometry (trạng thái `BLIND_HOLD`). Không có odometry thì camera phải dừng cách mặt vật ít nhất 0,3 m, và ít nhất 0,6 lần bề rộng vật.
+Quá gần thì mặt trước ra khỏi hình: chương trình ngừng tìm, giữ vị trí cũ và đi tiếp bằng odometry (trạng thái `BLIND_HOLD`). Không có odometry thì camera phải dừng cách mặt vật ít nhất 0,3 m, và ít nhất 0,65 lần bề rộng vật.
 
 Không có odometry mà mất dấu khi đang ở sát vật thì bộ nhận dạng tìm lại ngay, nhưng chỉ nhận chỗ nào hình cho thấy rõ là **hàng đầu** của vật (`wary` trong `estimator.py`).
 
@@ -367,6 +385,23 @@ Các ngưỡng này đo được từ hàng trăm cảnh mô phỏng. Đổi ng�
 
 Đúng vật mà vẫn bị từ chối thì xem [bảng trong README](README.md#khi-ứng-dụng-chưa-nhận-ra-vật) và [Xử lý sự cố](docs/HUONG_DAN_TRIEN_KHAI.md#xử-lý-sự-cố) trước khi nới ngưỡng.
 
+### Khi ứng dụng lái xe vào vật
+
+Trạng thái một lượt (`dock.state`): `WAIT_DETECTION` → `APPROACH` → `BLIND` → `DOCKED`. Lỗi thì `RETREAT` rồi thử lại, hết lượt thì `FAILED`. Bấm dừng hoặc đổi vật thì `IDLE`. Lý do nằm trong `message`.
+
+| Ngưỡng, trong `app/dock.py` | Giá trị | Ý nghĩa |
+|---|---|---|
+| `MAX_SIDE`, `MAX_ANGLE` | 0,35 m; 25° | Lệch hơn thì không cho vào, khi có odometry |
+| `MAX_SIDE_BY_SIGHT`, `MAX_ANGLE_BY_SIGHT` | 0,10 m; 10° | Như trên, khi không có odometry |
+| `CLOSE`, `STRAIGHT`, `SETTLE` | 0,10 m; 1,0 m; 0,3 m | Mũi xe còn cách mặt vật `CLOSE` thì phải thẳng rồi, và có `STRAIGHT` để lấy thẳng; dừng trước mặt thì thêm `SETTLE`. Từ đây ra chỗ bắt đầu |
+| `CAMERA_NEAR`, `CAMERA_FAR` | 1,0 m; 2,6 m | Lúc bắt đầu camera nên cách mặt vật trong khoảng này |
+| Khe hở nhỏ nhất | Càng 3 mm, xe chui gầm 5 mm | Hẹp hơn thì báo không lọt, không cho chạy |
+| `needs_odom` | Lúc dừng, camera còn cách mặt vật dưới 0,3 m hoặc dưới 0,65 lần bề rộng vật | Không có odometry thì từ chối |
+| `HOLD` | 15 giây | Đang lái mà không thấy vật thì giữ vị trí theo odometry lâu nhất chừng này |
+| `turn_clear` (trong `FsmParams`) | 0,3 m | Lùi ra để vào lại: mũi xe xa hơn chỗ phải thẳng chừng này mới được xoay |
+
+`plan()` trả `problems` (không cho chạy) và `notes` (chạy được nhưng nên biết). Trang **Vật** hiện cả hai.
+
 ---
 
 ## 11. Giao tiếp với robot và chương trình khác
@@ -376,12 +411,31 @@ Các ngưỡng này đo được từ hàng trăm cảnh mô phỏng. Đổi ng�
 ### JSON (UDP mỗi khung một gói, hoặc `GET /api/pose`)
 
 ```json
-{"ok": true, "status": "OK", "angle_deg": 8.03, "lateral_mm": 151.4, "distance_mm": 1499.7,
- "remaining": 1.1497, "lateral": 0.1514, "heading": -0.1402, "age": 0.047, "blind": false, "seq": 62,
- "object": [1.5062, 0.0597, 0.1402], "goal": [1.1596, 0.0108, 0.1402], "staging": [-0.0781, -0.164, 0.1402]}
+{"ok": true, "status": "OK", "angle_deg": 8.01, "lateral_mm": 150.1, "distance_mm": 1499.8,
+ "remaining": 1.1498, "lateral": 0.1501, "heading": -0.1397, "age": 0.1, "blind": false, "seq": 17,
+ "object": [1.5061, 0.0602, 0.1397], "goal": [1.1595, 0.0115, 0.1397], "staging": [-1.019, -0.2949, 0.1397]}
 ```
 
-Lệnh `live` gửi thêm `v`, `w` và, khi có odometry, `object_fixed`, `goal_fixed`, `staging_fixed` (trong hệ `odom`), nhưng không có ba trường `angle_deg`, `lateral_mm`, `distance_mm`.
+Từ lúc có người gọi xe vào, gói này có thêm `v`, `w` và `dock`:
+
+```json
+{"v": 0.2, "w": 0.001,
+ "dock": {"code": "P1", "name": "Pallet EUR, vào cạnh 800", "way": "fork", "state": "APPROACH", "title": "Đang vào",
+          "message": "Đang tiếp cận", "running": true, "lift_mm": 85,
+          "remaining_mm": 1497.9, "lateral_mm": -3.1, "angle_deg": -0.67}}
+```
+
+Chưa ai gọi thì không có `v`, `w`: ứng dụng chỉ đo, không ra lệnh. `ok` là `false` thì `v` và `w` luôn bằng 0. Có odometry thì có thêm `object_fixed`, `goal_fixed`, `staging_fixed`, tính trong hệ của odometry.
+
+Lệnh `live` luôn gửi `v`, `w`, nhưng không có `dock` và ba trường `angle_deg`, `lateral_mm`, `distance_mm`.
+
+**Robot gửi tới,** cổng UDP khai ở *Nhận odometry ở cổng UDP* (Docker: 5006, xem [mục 5](#5-lệnh-hay-dùng)):
+
+| Gói | Nghĩa |
+|---|---|
+| `{"x": 1.2, "y": -0.035, "yaw": 0.087}` | Chỗ đứng của xe theo bánh xe, mét và radian, 10 đến 50 lần mỗi giây |
+| `{"dock": "P1"}` | Vào vật mã P1. Gửi lặp lại trong 1 giây thì chỉ tính một lần |
+| `{"dock": ""}` | Dừng xe |
 
 ### Cổng nối tiếp
 
@@ -389,7 +443,10 @@ Mỗi dòng là chữ, số nguyên; `CS` là XOR các ký tự giữa `$` và `
 
 ```
 $DOCK,seq,ok,remaining_mm,lateral_mm,heading_mrad,v_mm_s,w_mrad_s*CS      máy tính gửi robot
-$ODOM,x_mm,y_mm,yaw_mrad*CS                                               robot gửi máy tính (chỉ lệnh live đọc)
+$ODOM,x_mm,y_mm,yaw_mrad*CS                                               robot gửi máy tính
+$CALL,P1*4F                                                               robot gọi vào vật mã P1 (chỉ ứng dụng web)
+$STOP*18                                                                  robot bảo dừng (chỉ ứng dụng web)
+$TASK,P1,APPROACH,85*5B                                                   mã vật, trạng thái, lift_mm; gửi sau dòng $DOCK khi có lượt vào
 ```
 
 ### HTTP của ứng dụng
@@ -404,12 +461,13 @@ $ODOM,x_mm,y_mm,yaw_mrad*CS                                               robot 
 | `GET /api/kinds` | Các loại vật và ô cần nhập |
 | `GET`, `POST /api/objects`; `DELETE /api/objects/<id>` | Xem, lưu, xóa vật đã khai |
 | `POST /api/select` | Chọn vật đang đo: `{"id": "..."}` |
+| `POST /api/dock` | Cho xe vào vật: `{"code": "P1"}`, trả về chỗ dừng đã tính. Dừng xe: `{"stop": true}`. Không cho vào được thì trả 400 kèm lý do |
 | `POST /api/zero` | Đặt mốc 0: `{}`. Bỏ mốc: `{"clear": true}` |
 | `POST /api/scan` | Quét vật trước camera: `{"name": "..."}` |
 | `POST /api/check` | Đo kiểm một lần, trả kết quả khi xong: `{"left": 1161, "right": 1230, "note": "trái 5"}` là khoảng cách tới hai góc trước (mm); hoặc `{"angle": 5}`. Thêm `side`, `ahead` (mm, vị trí tâm mặt trước), `frames` (mặc định 100). `{"other": true}`: đã đặt vật khác vào, đạt khi không khung nào nhận ra |
 | `GET`, `DELETE /api/checks`; `GET /api/checks.csv`; `DELETE /api/checks/<id>` | Các lần đo kiểm |
 | `GET /api/backup.zip` | Toàn bộ thư mục dữ liệu: vật đã khai, cài đặt, các lần đo kiểm kèm hình thật |
-| `GET`, `POST /api/settings` | `{"section": "camera", "values": {"kind": "realsense"}}`. Các phần: `camera`, `demo`, `mount`, `output` |
+| `GET`, `POST /api/settings` | `{"section": "camera", "values": {"kind": "realsense"}}`. Các phần: `camera`, `demo`, `mount`, `robot`, `output` |
 | `POST /api/objects/file`, `/api/preview`, `/api/preview/file`; `GET /api/objects/<id>/view` | File CAD và hình xem trước |
 | `POST /api/camera/hello`, `/api/camera/frame`, `/api/lidar/sweep` | Nhận hình từ `camera_bridge`, vòng quét từ `lidar_bridge` |
 
@@ -423,7 +481,8 @@ def call(path, body=None):
     request = urllib.request.Request("http://127.0.0.1:8765/api/" + path, data, {"Content-Type": "application/json"})
     return json.load(urllib.request.urlopen(request, timeout=10))
 
-box = call("objects", {"name": "Thùng A", "kind": "box", "params": {"width": 600, "depth": 400, "height": 400}})
+box = call("objects", {"name": "Thùng A", "code": "A1", "kind": "box", "params": {"width": 600, "depth": 400, "height": 400},
+                       "dock": {"way": "front", "gap": 400}})          # code và dock bỏ trống được
 call("select", {"id": box["id"]})
 time.sleep(3)                       # chờ dựng mẫu
 print(call("pose"))
@@ -446,13 +505,13 @@ Máy trạng thái: `IDLE → WAIT_DETECTION → APPROACH → BLIND → DOCKED`.
 
 ## 12. Cấu hình hay phải sửa
 
-**Ứng dụng** lưu trong thư mục `do-goc-lech` của người dùng (Docker trên Ubuntu: volume `do-goc-lech_data`): `settings.json`, mỗi vật một file `objects/<id>.json`, các lần đo kiểm trong `do-kiem.json` và hình của chúng trong `do-kiem/<id>.npz`. Đổi trong giao diện là đủ.
+**Ứng dụng** lưu trong thư mục `do-goc-lech` của người dùng (Docker trên Ubuntu: volume `do-goc-lech_data`): `settings.json`, mỗi vật một file `objects/<id>.json`, các lần đo kiểm trong `do-kiem.json` và hình của chúng trong `do-kiem/<id>.npz`. Đổi trong giao diện là đủ. Khai xe nằm ở phần `robot` của `settings.json`; mã vật và cách vào nằm trong file của từng vật (`code`, `dock`).
 
 **ROS 2**, trong `ros2_ws/src/camera3d_docking/config/`:
 
 | Tham số | Mặc định | Khi nào đổi |
 |---|---|---|
-| `estimator.yaml`: `roi.min`, `roi.max` | `[0.25, -1.5, 0]`, `[3.5, 1.5, 2.0]` | Vật ngoài vùng này, hoặc có hai vật giống nhau |
+| `estimator.yaml`: `roi.min`, `roi.max` | `[0.25, -1.5, 0]`, `[3.5, 1.5, 2.0]` | Vật ngoài vùng này, hoặc có hai vật giống nhau. Tính từ `base_link`; camera nằm sau `base_link` thì x tính từ camera |
 | `max_rate_hz`, `cloud_stride` | 10; 1 (lấy hết điểm) | Máy yếu: giảm còn 5 trước. `cloud_stride: 2` nhanh hơn khoảng 40% nhưng dễ không thấy vật |
 | `hold_timeout`, `blind_zone_distance` | 2,0 s; 0,6 m | Giữ vị trí bao lâu, từ đâu thì ngừng đo |
 | `lidar.scans` | 10 | Máy yếu: 5 |
@@ -462,7 +521,7 @@ Máy trạng thái: `IDLE → WAIT_DETECTION → APPROACH → BLIND → DOCKED`.
 | `pid.kp_dist`, `kp_lat`, `kp_yaw`, `v_max` | 0,6; 4,0; 2,0; 0,2 | Giữ `kp_yaw` ≥ 2,5 · `v_max` · `kp_lat` |
 | `law.v_max` | 0,2 m/s | Lần đầu trên xe thật: 0,1 m/s (và `pid.v_max`) |
 | `fsm.goal_tol_x` | 0,01 m | Dừng khi còn chừng này. Muốn dừng sát hơn thì giảm, đã thử 0,003 trong mô phỏng |
-| `fsm.align_at`, `fsm.retreat_distance` | 0; 0,5 m | Xe nâng: độ sâu càng vào hốc + 0,1; từ 0,8 m |
+| `fsm.align_at`, `fsm.retreat_distance` | 0; 0,5 m | Xe nâng: độ sâu càng vào hốc + 0,1; từ 0,8 m. Có `align_at` thì lúc lùi ra xe mới xoay lại cho thẳng |
 
 Trong `estimator.yaml`, số 0 ở z của `roi.min`, `voxel_size`, `search.grid_res`, `icp.max_corr_dists`, `quality.max_sigma_yaw_deg` nghĩa là tự chọn theo cỡ vật. Điền số khác 0 thì node dùng đúng số đó cho mọi vật.
 
@@ -484,12 +543,17 @@ Template: tên file có sẵn, hoặc đường dẫn đầy đủ. Pallet rộn
 | Lidar đi qua `lidar_bridge` | Mỗi hãng một giao thức riêng, mà hầu hết đã có driver ROS 2 |
 | Cổng 8765 | 8080 hay bị chương trình khác chiếm |
 | "Đặt mốc 0" sửa vị trí lắp chứ không trừ vào số đo | Nhờ vậy đúng ở mọi khoảng cách, không chỉ ở chỗ đặt mốc |
+| Khai xe một lần, khai vật một lần, robot gọi mã | Đúng cách RCS-2000 làm. Chỗ dừng, độ cao càng, chỗ bắt đầu đều tính ra từ số đo, không ai phải dò bằng tay |
+| Phải đánh dấu *Các số dưới đây đúng với xe thật* thì xe thật mới chạy | Mẫu xe có sẵn chỉ để thử. Chạy xe thật bằng số của xe khác là đâm vào vật |
+| Hình vẽ báo không lọt thì không cho chạy | Bắt được số khai sai trước khi càng chạm vật |
+| Trong ứng dụng, đầu xe luôn là phía vào vật | Chỉ có một bộ công thức. Xe vào bằng đuôi chỉ khác ở chỗ nhận và gửi |
+| Ứng dụng không điều khiển càng, chỉ báo `lift_mm` | Mỗi xe một kiểu nâng. Robot tự nâng khi `state` là `DOCKED` |
 
 ---
 
 ## 14. Lỗi đã gặp, đừng làm lại
 
-Đây là các lỗi thật đã sửa và có bài kiểm thử giữ lại; bỏ đoạn mã tương ứng thì lỗi quay lại. Riêng dòng 17, 18, 19 là quy tắc rút ra khi đo, chưa có bài kiểm thử riêng.
+Đây là các lỗi thật đã sửa và có bài kiểm thử giữ lại; bỏ đoạn mã tương ứng thì lỗi quay lại. Riêng dòng 17, 18, 19 là quy tắc rút ra khi đo, và dòng 37 mới thử bằng trình duyệt bấm tự động, chưa có bài kiểm thử riêng trong repo.
 
 **Nhận dạng:**
 
@@ -534,6 +598,20 @@ Template: tên file có sẵn, hoặc đường dẫn đầy đủ. Pallet rộn
 
 Số liệu trước và sau khi sửa: [BAI_TOAN_POINT_CLOUD.md](knowledge/BAI_TOAN_POINT_CLOUD.md#trước-và-sau).
 
+**Khi ứng dụng lái xe vào vật** (giữ bởi `test_app_dock.py`, `test_app_docking.py`):
+
+27. **Bảng tra điểm gần nhất phải giữ theo mẫu** (`Template.nearest_grid`). Dựng lại ở mỗi lần bắt đầu và mỗi lần dừng thì việc đo khựng 3 giây, đúng lúc xe cần số nhất.
+28. **Đang bẻ lái thì mép vật hay ra khỏi hình,** nên khi lái phải chịu mất dấu 3 giây (`lost_timeout`), đi tiếp bằng odometry. Để 1 giây thì xe cứ lùi ra rồi vào lại.
+29. **Không có odometry thì phải gần thẳng sẵn.** Bắt đầu lệch 35 cm, 25° chỉ tới đích 4/12 lần, trong 10 cm, 10° thì 18/18.
+30. **Đọc odometry và lệnh dừng thêm một lần ngay trước khi tính tốc độ.** Tìm vật có thể mất vài trăm mili giây, trong lúc đó xe đã đi tiếp hoặc robot đã bảo dừng.
+31. **Tâm xe có thể nằm trước lưng càng.** Xe nâng tự hành hay có bánh tải dưới càng, nên ô *Tâm xe tới mép phía vào* phải nhận số âm.
+32. **Vùng tìm vật phải lùi theo camera** (`DockPoseEstimator.zone`) khi camera nằm sau tâm xe. Vùng này vốn bắt đầu cách tâm xe 25 cm, nên với xe ở dòng 31, camera còn cách pallet 1,15 m đã thôi đo: xe đi mò 1,1 m cuối, lệch tới 6 mm và 0,6°; chỉ đo góc thì báo không thấy vật. Sửa xong còn 0,3 mm và 0,04°.
+33. **Dừng trước mặt cần đường lấy thẳng dài hơn** (`SETTLE`). Xe có trễ nên vượt quá đường tâm chừng 18 mm rồi mới quay lại. Xỏ càng và chui gầm còn được nắn tiếp trong lúc đi vào vật, cách này thì không.
+34. **Đang xiên thì đừng lùi thẳng.** Xiên 27° mà lùi 0,8 m thì lệch ngang từ 10 thành 47 cm, vào lại lần nào cũng hỏng. Nay mũi xe ra xa vật 0,4 m rồi thì vừa lùi vừa xoay cho thẳng (`DockingFSM._straighten`). Gần hơn thì không được xoay, vì mũi càng sẽ quét vào vật.
+35. **Mô phỏng phải dùng đúng số của ứng dụng.** Quên truyền `hold` (`dock.HOLD`, 15 giây) thì mô phỏng báo hỏng 17 trong 20 lượt mà ứng dụng vẫn vào được. Vì vậy `sim_docking --way` lấy mọi con số từ `dock.plan` và `dock.Run`.
+36. **Mép trái ảnh của camera stereo có dải mù, rộng bằng khoảng cách hai ống kính đo ngay tại vật** (D435 5 cm, D455 gần 10 cm). Vật lấn vào đó thì chỗ bị cắt trông y như mép vật: thùng từng bị báo lệch ngang sai dần tới 2 cm ngay trước khi xe dừng, và quét vật thì ra mẫu hẹp hơn thật. Nay cạnh một mép, cùng hàng ảnh, phải thấy được thứ ở phía sau thì mới tính là mép thật (`SideLimits` trong `core/rays.py`). Cách này không cần biết đời camera, nhưng cần biết hướng camera: gọi `process` thì truyền `view` hoặc `R_base_optical`.
+37. **Giao diện dựng theo trạng thái đang có, đừng chờ lúc trạng thái vừa đổi.** Ba thanh trượt của camera ảo từng chỉ được dựng khi camera bật đúng lúc đang mở trang Đo. Bật ở trang Cài đặt, hoặc tải lại trình duyệt ở trang khác, rồi sang trang Đo thì không có thanh nào.
+
 ---
 
 ## 15. Giới hạn và lỗ hổng đã biết
@@ -545,10 +623,15 @@ Số liệu trước và sau khi sửa: [BAI_TOAN_POINT_CLOUD.md](knowledge/BAI_
 - Vật phải cách đồ khác 10 cm hai bên. Trong mô phỏng nhiễu nhẹ thì 6 cm (pallet 3 cm) vẫn được, nhưng với nhiễu giống D435 thì cách 5 cm hay bị từ chối. Hai thùng giống nhau để sát nhau thì không tách được.
 - Góc nhỏ quanh 0,5 đến 1° bị báo thiếu khoảng 0,1°, vì điểm được gom theo ô 2 cm.
 - Lúc bắt đầu, vật phải nằm trọn trong hình. Vật gần đã lọt dưới khung hình mà phía sau có vật y hệt thì chương trình đo vật phía sau.
+- Vật mặt phẳng (thùng, tủ) lấn vào dải mù ở mép trái ảnh camera stereo thì bị từ chối, dù nhìn ảnh màu vẫn thấy đủ.
 - Mảnh gỗ rộng 5 đến 10 cm trong hốc càng không bị phát hiện.
 - Pallet có hàng cần camera thấp, từ 0,3 m trở xuống. Cao 0,8 m thì bị từ chối hết vì hàng che hốc càng.
 - Lidar 3D 16 tia chỉ nhận ra pallet lần đầu ở 1 đến 2 m, 32 tia từ 0,8 m. Node ROS chỉ tìm vật ở phía +x của `base_link`.
 - Không tránh vật cản. Xe phải có nút dừng khẩn và cảm biến an toàn riêng.
+- Ứng dụng lái xe chỉ ở đoạn cuối, khi xe đã đứng trước vật. Đưa xe tới đó là việc của hệ dẫn đường.
+- Xỏ càng và chui gầm bắt buộc có odometry. Odometry trôi bao nhiêu trong khoảng một mét cuối thì xe lệch bấy nhiêu.
+- Lệnh `v`, `w` giả định xe quay được quanh tâm xe. Xe có góc lái tối đa nhỏ thì phải bắt đầu gần thẳng sẵn; chưa mô phỏng loại này.
+- `plan()` không biết vật đang chở hàng gì, và không kiểm tra thân xe có đụng đồ bên cạnh hay không.
 
 **Thiếu nhỏ:**
 
@@ -572,6 +655,17 @@ Sửa bất cứ gì trong `core/` thì chạy lại và so với bảng này. T
 | `--scene solid` (thay pallet bằng thùng đặc) | **Nhận 0/40** |
 | `--d435 typical` (nhiễu giống D435) | Nhận 37/40, sai 0. Trung vị 4,1 mm; 0,25°. P95 10,9 mm; 0,80° |
 | `python -m camera3d_docking.tools.sim_docking --runs 10 --scene row_load` | 10/10 `DOCKED`, lúc dừng lệch ngang dưới 1 mm, góc dưới 0,3°, dọc còn hụt 7 đến 16 mm |
+
+**Ứng dụng tự lái vào vật.** `sim_docking --way <cách> --runs 20`, và `--way <cách> --runs 10 --d435 typical`, đo ngày 28/12/2026. Mỗi ô: số lần vào được; lệch ngang và góc lớn nhất lúc dừng; còn hụt bao nhiêu theo hướng đi (âm là quá đích). Bắt đầu lệch tới 35 cm, 25°.
+
+| `--way` | Nhiễu nhẹ | Nhiễu giống D435 |
+|---|---|---|
+| `fork` | 20/20; 0,3 mm, 0,12°; 8 đến 9 mm | 10/10; 0,4 mm, 0,14°; 9 đến 11 mm |
+| `wheels` | 20/20; 0,3 mm, 0,05°; 8 đến 9 mm | 10/10; 1,4 mm, 0,14°; 9 đến 11 mm |
+| `under` | 20/20; 3,3 mm, 0,47°; −3 đến 25 mm | 10/10; 3,0 mm, 0,46°; −4 đến 23 mm |
+| `front` | 18/20; 1,3 mm, 0,98°; 6 đến 14 mm | 10/10; 0,7 mm, 0,47°; 5 đến 13 mm |
+
+`front` với nhiễu nhẹ hỏng hai lần vì lúc bắt đầu vật nằm ngoài khung hình: xe đứng yên và báo lý do, đúng như phải thế. `fork` với nhiễu giống D435 phải lùi ra vào lại một lần ở 5/10 lượt: tới gần mà còn xiên 1 đến 1,5° thì chưa được xỏ càng.
 
 "Sai" là lệch quá 2 cm hoặc 2°, hoặc nhận một thứ không phải vật cần tìm. **Số "sai" phải luôn bằng 0.** Bỏ lỡ một hai lần trong 40 thì chấp nhận được, nhận sai một lần cũng không.
 
@@ -627,7 +721,7 @@ Việc của đợt này nằm trong [KE_HOACH.md](KE_HOACH.md). Sau đó, theo 
 1. **Chạy với ROS 2 thật:** build, kiểm thử, Gazebo ([mục 4](#4-việc-đầu-tiên-trên-pc)). Phần này không cần thiết bị nào.
 2. **Đo với camera thật** theo [kịch bản](KE_HOACH.md#buổi-thử-camera-thật), giữ file `.zip`. Sai quá mức thì xem lại vị trí lắp và mốc 0 trước khi nghi thuật toán.
 3. **Thử đưa nhầm vật** với camera thật: thùng, tường, pallet khác cỡ. Tất cả phải bị từ chối.
-4. **Chạy trên xe,** tốc độ 0,1 m/s, tay để ở nút dừng. Làm theo B1 đến B10 của [hướng dẫn triển khai](docs/HUONG_DAN_TRIEN_KHAI.md); đạt là 19/20 lần, sai số cuối ≤ 2 cm và 1,5°. Muốn ngang mức Hikrobot công bố thì siết xuống 1 cm và 1°.
+4. **Chạy trên xe.** Dùng ứng dụng thì làm theo [từng bước này](KE_HOACH.md#thử-trên-xe-thật), bắt đầu ở 50 mm/s. Dùng ROS thì theo B1 đến B10 của [hướng dẫn triển khai](docs/HUONG_DAN_TRIEN_KHAI.md), bắt đầu ở 0,1 m/s. Tay luôn để ở nút dừng. Đạt là 19/20 lần, sai số cuối ≤ 2 cm và 1,5°. Muốn ngang mức Hikrobot công bố thì siết xuống 1 cm và 1°.
 5. **Lidar thật,** nếu xe có. Tin góc trước; khoảng cách có thể lệch đều 1 đến 3 cm, phải so với thước.
 6. Tùy chọn: CI chạy kiểm thử mỗi lần đẩy lên; lệnh `make_template box`; mặt nạ AI nếu cảnh thật vẫn bị nhầm.
 

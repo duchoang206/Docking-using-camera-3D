@@ -141,6 +141,18 @@ Chụp khi chạy thẳng trên Windows với camera ảo. Bấm vào hình đ�
 
 Trang Đo kiểm: nhập số đo bằng thước, ứng dụng đo 100 khung hình rồi báo sai bao nhiêu. Góc 0,5° và 1° bị báo thiếu khoảng 0,1°, vì điểm được gom theo ô 2 cm trước khi khớp.
 
+<a href="ung-dung/cho-xe-vao.gif"><img src="ung-dung/cho-xe-vao.gif" alt="Xe ảo tự vào pallet" width="560"></a>
+
+Cho xe vào vật: bấm một nút, hoặc robot gọi mã vật. Hình nhìn từ trên vẽ đúng cỡ xe đã khai. Tới gần thì camera không còn thấy mặt trước pallet, xe đi nốt đoạn cuối theo số đo của bánh xe. [Một khung hình phóng to](ung-dung/xe-dang-vao.png).
+
+<a href="ung-dung/ba-cach-vao.png"><img src="ung-dung/ba-cach-vao.png" alt="Ba cách xe vào vật: xỏ càng, chui gầm, dừng trước mặt" width="760"></a>
+
+Ba cách vào. Chỗ dừng, độ cao càng, khe hở đều tính ra từ số đo của xe và của vật. Phần tô đậm trên vật là những khối nằm ngang tầm với càng hoặc thân xe, tức là những chỗ có thể đụng.
+
+<a href="ung-dung/khai-xe.png"><img src="ung-dung/khai-xe.png" alt="Khai số đo xe" width="560"></a>
+
+Khai số đo xe một lần. Dấu cộng là tâm xe, chấm tròn là camera. Xe nâng có bánh tải nằm dưới càng thì tâm xe ở phía trước lưng càng, số đầu tiên là số âm.
+
 <!-- GIAO_DIEN -->
 | | | |
 |---|---|---|
@@ -168,7 +180,7 @@ Vẫn các màn hình đó, chỉ thay ảnh độ sâu bằng đám mây điể
 <details>
 <summary><b>Cũng các màn hình đó, chạy trong Docker</b></summary>
 
-Kết quả giống nhau: Docker không làm sai số tăng, mỗi khung hình vẫn mất khoảng 25 ms.
+Kết quả giống nhau: Docker không làm sai số tăng, mỗi khung hình vẫn mất khoảng 25 ms. Chụp ngày 24/12/2026, trước khi có trang Đo kiểm và phần cho xe vào.
 
 <!-- DOCKER -->
 | | | | |

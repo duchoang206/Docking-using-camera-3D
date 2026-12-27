@@ -32,6 +32,7 @@ from ..core.estimator import DockPoseEstimator, EstimatorParams, Status
 from ..core.geometry import T_from_xyz_yaw, inv_T, pose2d, transform_points, yaw_of
 from ..core.kalman import StaticPoseKF
 from ..core.lidar import MODELS, ScanBuffer, deskew, tuned
+from ..core.rays import image_axes
 from ..core.template import Template, resolve_template
 from .conversions import (T_to_pose, lidar_frame, pointcloud2_to_xyz, start_tf_listener, stop_tf_listener,
                           transform_to_T, xyz_to_pointcloud2)
@@ -229,7 +230,7 @@ class PoseEstimatorNode(Node):
         elif self.P["use_expected_pose"]:
             ex, ey, eyaw = self.P["expected_pose"]
             prior = T_from_xyz_yaw(ex, ey, 0.0, math.radians(eyaw))
-        extra = {}
+        extra, R_cam = {}, None
         if self.lidar:
             try:
                 P, eye, view, extra["lidar"] = self._merge_sweep(msg, T_bc, T_ob)
@@ -241,11 +242,13 @@ class PoseEstimatorNode(Node):
                 self.get_logger().warn("Không biết giờ đo từng điểm (driver không ghi, hoặc thiếu TF giữa vòng quét) nên "
                                        "không khử méo được: đi chậm hoặc đứng lại khi đo", once=True)
         else:
-            P = transform_points(T_bc, pointcloud2_to_xyz(msg, self.P["cloud_stride"]))
-            eye, view = T_bc[:3, 3], None
+            C = pointcloud2_to_xyz(msg, self.P["cloud_stride"])
+            axes = image_axes(C)
+            R_cam = None if axes is None else T_bc[:3, :3] @ axes
+            P, eye, view = transform_points(T_bc, C), T_bc[:3, 3], None
         # Cảm biến gắn xa phía trước base_link có thể mù trước khi tới blind_zone_distance.
         self.blind = self.kf.initialized and not self.estimator.front_in_view(P, eye, prior)
-        det = self.estimator.process(P, eye, prior, search=not self.blind, view=view)
+        det = self.estimator.process(P, eye, prior, search=not self.blind, view=view, R_base_optical=R_cam)
         accepted = False
         if det.status == Status.OK:
             T_odom_obj = T_ob @ det.T_base_obj

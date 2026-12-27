@@ -57,7 +57,7 @@ SETTINGS = {
         Field("pitch", "Chúc xuống", 10.0, -10.0, 60.0, "°"),
         Field("roll", "Nghiêng sang bên", 0.0, -15.0, 15.0, "°"),
         Field("x", "Nằm trước tâm xe", 0.0, -3000.0, 3000.0, hint="tính về phía xe vào vật; sai số này thì xe dừng sai chỗ"),
-        Field("y", "Nằm bên trái tâm xe", 0.0, -1500.0, 1500.0),
+        Field("y", "Nằm bên trái tâm xe", 0.0, -1500.0, 1500.0, hint="nhìn về phía xe vào vật; nằm bên phải thì số âm"),
         Field("yaw", "Xoay sang trái", 0.0, -180.0, 180.0, "°")),
     "robot": dock.ROBOT,
     "output": (
@@ -81,7 +81,7 @@ ADVICE = {
                                                   "1,2 m."),
     Status.LOW_QUALITY.value: ("Thấy vật nhưng chưa khớp khai báo", "Kiểm tra kích thước đã khai, để vật cách đồ xung "
                                                                      "quanh ít nhất 10 cm, và lùi ra nếu đứng quá gần."),
-    Status.DEGENERATE.value: ("Chưa đủ để tính góc", "Đưa cả mặt trước của vật vào hình."),
+    Status.DEGENERATE.value: ("Chưa đủ để tính góc", "Đưa cả mặt trước của vật vào giữa hình, hoặc lùi camera ra."),
     Status.AMBIGUOUS.value: ("Có hai vật giống nhau", "Xoay camera để trong hình chỉ còn một vật."),
     Status.BLOCKED.value: ("Hốc càng bị bịt", "Vật trước mặt là khối đặc hoặc hốc pallet có đồ chắn."),
     Status.BLIND.value: ("Camera quá gần vật", "Lùi ra để thấy đủ mặt trước."),
@@ -516,7 +516,8 @@ class Engine:
         """Xe vào vật này ra sao, với số đo của xe và chỗ gắn camera đang khai."""
         x = self.settings["mount"]["x"]
         plan = dock.plan(spec, model, self.settings["robot"], x / 1000)
-        if x == 0 and self.camera is not None and not isinstance(self.camera, Demo):
+        if (x == 0 and self.camera is not None and not isinstance(self.camera, Demo)
+                and not any("Nằm trước tâm xe" in n for n in plan.notes)):
             plan = replace(plan, notes=(*plan.notes, "Camera đang khai nằm ngay tâm xe. Không phải vậy thì vào Cài đặt sửa ô "
                                                      "Nằm trước tâm xe, nếu không xe dừng sai chỗ"))
         return plan
@@ -772,9 +773,8 @@ class Engine:
             run = self._dock
             self._driving = run if run is not None and not run.over and run.code == self.spec["code"] else None
         self.plan = self.plan_for(self.spec, self.model)
-        # Đang lái thì máy trạng thái tự lo việc mất dấu, và lùi ra cũng cần biết mình đang ở đâu.
-        options = {"goal": (self.plan.goal, 0.0, 0.0), "staging": -self.plan.start, "hold": 15.0 if self._driving else 1.0,
-                   "params": EstimatorParams.for_object(t)}
+        options = {"goal": (self.plan.goal, 0.0, 0.0), "staging": -self.plan.start,
+                   "hold": dock.HOLD if self._driving else 1.0, "params": EstimatorParams.for_object(t)}
         self.pipe = None
         self.pipe = (DockingPipeline(t, self._mount(), **options) if self.lidar is None
                      else LidarPipeline(t, self.lidar, self._mount(), **options))
@@ -843,7 +843,7 @@ class Engine:
             "plan": {**self.plan.view(), "blocked": self._why_not(self.plan, title)} if self.plan is not None else None,
             "robot": dock.shape(car) if car["ready"] or isinstance(self.camera, Demo) else [],      # chưa biết cỡ xe thật
             "dock": task,
-            "mount": {"auto": mount["auto"], "zeroed": bool(mount["yaw"] or mount["y"])},
+            "mount": {"auto": mount["auto"], "zeroed": bool(mount["yaw"] or mount["y"]), "x_mm": mount["x"]},
             "ms": round(ms, 1), "link_error": self._link_error, "scanning": self._scan is not None,
             "checking": None if job is None else {"done": len(job["poses"]), "frames": job["frames"]}}
         robot = {"ok": False, "status": status}
@@ -909,7 +909,8 @@ class Engine:
 
     def _send(self, robot: dict, fix) -> None:
         if self.links is not None:
-            line, task = protocol.encode_line(robot["seq"], fix, robot.get("v", 0.0), robot.get("w", 0.0)), robot.get("dock")
+            line = protocol.encode_line(robot["seq"], fix, robot.get("v", 0.0), robot.get("w", 0.0))
+            task = robot.get("dock")
             if task is not None:
                 line += protocol.encode_task(task["code"], task["state"], task["lift_mm"])
             try:

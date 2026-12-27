@@ -439,7 +439,7 @@ class LidarPipeline(DockingPipeline):
         est, p = self.estimator, self.estimator.params
         T = est.leveling_T @ self.T_est_opt
         S = transform_points(T, sweep.cloud())
-        S = S[crop_box_mask(S, p.roi_min, p.roi_max)]
+        S = S[crop_box_mask(S, *est.zone(T[:3, 3]))]
         r = icp_point_to_plane(S, est.template, det.T_base_obj, p.icp, nn=est.nn, camera_pos_base=T[:3, 3], dense=S)
         if r.n_corr < p.icp.min_corr or abs(r.width_error) > p.quality.max_extra_width:     # một vòng: nhiễu, thưa
             return False

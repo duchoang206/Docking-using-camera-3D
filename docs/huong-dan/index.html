@@ -1068,7 +1068,7 @@ data: 'DOCKED: Đã dock (còn 0.9 cm)'</pre></div>
   <thead><tr><th>Tham số (file)</th><th>Mặc định</th><th>Khi nào chỉnh</th></tr></thead>
   <tbody>
     <tr><td><code>template_path</code> (estimator)</td><td><code>euro_pallet.npz</code></td><td>Đổi loại vật; tên file trong <code>templates/</code> hoặc đường dẫn tuyệt đối.</td></tr>
-    <tr><td><code>roi.min</code>, <code>roi.max</code> (estimator)</td><td>[0.25, −1.5, 0] → [3.5, 1.5, 2.0]; z = 0 là tự chọn, 0.03 với pallet</td><td>Thu hẹp khi có vật giống nhau đứng cạnh (<code>AMBIGUOUS</code>), hoặc để giảm CPU.</td></tr>
+    <tr><td><code>roi.min</code>, <code>roi.max</code> (estimator)</td><td>[0.25, −1.5, 0] → [3.5, 1.5, 2.0]; z = 0 là tự chọn, 0.03 với pallet. Tính từ <code>base_link</code>; camera nằm sau <code>base_link</code> thì x tính từ camera</td><td>Thu hẹp khi có vật giống nhau đứng cạnh (<code>AMBIGUOUS</code>), hoặc để giảm CPU.</td></tr>
     <tr><td><code>use_expected_pose</code>, <code>expected_pose</code></td><td><code>false</code>, [1.2, 0, 0]</td><td>Bật khi biết trước vật nằm đâu so với robot (ví dụ đã đứng ở staging): khởi tạo nhanh, ít nhầm.</td></tr>
     <tr><td><code>max_rate_hz</code>, <code>cloud_stride</code></td><td>10 Hz; 1 (lấy hết điểm)</td><td>CPU yếu thì giảm còn 5 Hz trước, rồi mới tới <code>cloud_stride: 2</code> vì dễ không thấy vật hơn (B10).</td></tr>
     <tr><td><code>min_points_per_voxel</code></td><td>1</td><td>Đặt 2–3 để lọc “flying pixels” của camera stereo.</td></tr>

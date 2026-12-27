@@ -143,9 +143,10 @@ function preview() {
 }
 
 function showPlan(view) {
-  const p = view.plan, line = (className) => (textContent) => el("li", { className, textContent });
+  const p = view.plan, own = view.robot_ready, line = (className) => (textContent) => el("li", { className, textContent });
   drawEnter($("enter"), view);
-  $("enter-facts").replaceChildren(...p.problems.map(line("bad")), ...p.notes.map(line("warn")), ...(p.problems.length ? [] : describePlan(p).map(line(""))));
+  $("enter-facts").replaceChildren(...p.problems.map(line(own ? "bad" : "")), ...p.notes.map(line("warn")), ...(p.problems.length ? [] : describePlan(p).map(line(""))));
+  $("enter-whose").textContent = own ? "Vẽ theo số đo xe của bạn." : "Đang vẽ bằng xe mẫu, không ảnh hưởng tới việc đo góc. Khai xe của bạn thì mới đúng.";
 }
 addEventListener("resize", () => { if (shown && $("enter").clientWidth) showPlan(shown); });
 

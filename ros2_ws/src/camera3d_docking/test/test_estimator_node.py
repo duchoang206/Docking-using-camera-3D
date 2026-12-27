@@ -14,11 +14,13 @@ from sensor_msgs.msg import PointCloud2  # noqa: E402
 from std_msgs.msg import String  # noqa: E402
 from tf2_ros import StaticTransformBroadcaster  # noqa: E402
 
+from camera3d_docking.cameras.virtual import SyntheticCamera  # noqa: E402
 from camera3d_docking.core import geometry as g  # noqa: E402
 from camera3d_docking.core import shapes as s  # noqa: E402
 from camera3d_docking.core import synthetic as syn  # noqa: E402
 from camera3d_docking.core import template as tp  # noqa: E402
 from camera3d_docking.core.estimator import EstimatorParams  # noqa: E402
+from camera3d_docking.core.stereo import StereoNoise  # noqa: E402
 from camera3d_docking.ros import conversions as cv  # noqa: E402
 from camera3d_docking.ros.pose_estimator import PoseEstimatorNode  # noqa: E402
 
@@ -150,6 +152,26 @@ def test_node_does_not_take_a_tall_cabinet_for_the_declared_box(tmp_path):
         h.send_tf()
         assert h.spin(15.0, until=lambda: len(states) > 2)
         assert not h.poses and all(m["status"] != "OK" for m in states), states
+    finally:
+        h.close()
+
+
+def test_node_does_not_take_the_blind_strip_for_the_edge_of_the_box(tmp_path):
+    """Camera stereo: mép trái thùng rơi vào dải mù ở mép ảnh. Từng báo lệch ngang sai 16 mm; phải im lặng, hoặc báo đúng."""
+    crate = [s.Box((0.2, 0.0, 0.2), (0.4, 0.6, 0.4))]
+    tp.template_from_boxes(crate, "thung").save(tmp_path / "thung.npz")
+    x, y, yaw = 1.204, 0.501, 27.0
+    cam = SyntheticCamera(x, y, yaw, boxes=crate, noise=StereoNoise(subpixel=0.02, fatten=0, holes=0.0))
+    h = Harness(str(tmp_path / "thung.npz"), {"organized_optical": cam.read().cloud(), "T_base_optical": cam.T_base_optical})
+    states = []
+    h.helper.create_subscription(String, "/pose_estimator/status", lambda m: states.append(json.loads(m.data)), 10)
+    try:
+        h.send_tf()
+        assert h.spin(15.0, until=lambda: len(states) > 2)
+        for p in h.poses:
+            ex, ey, _ = g.pose2d(cv.pose_to_T(p.pose))
+            across = math.cos(math.radians(yaw)) * (ey - y) - math.sin(math.radians(yaw)) * (ex - x)
+            assert abs(across) < 0.006, across
     finally:
         h.close()
 

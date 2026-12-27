@@ -13,7 +13,6 @@ services:
     restart: unless-stopped
     ports:
       - "${BIND:-127.0.0.1}:${PORT:-8765}:8765"   # BIND=0.0.0.0: cho máy khác trong mạng mở được
-      - "${BIND:-127.0.0.1}:${ODOM_PORT:-5006}:5006/udp"   # robot gửi odometry và gọi mã vật
     volumes:
       - ${DATA_DIR:-data}:/data                   # vật đã khai báo và cài đặt
     extra_hosts:

@@ -195,7 +195,7 @@ ros2 service call /docking_controller/start std_srvs/srv/Trigger
    | `smooth` (mặc định, Park–Kuipers) | Chỉ khi tới đích | Trạm sạc, đích nằm trước mặt vật |
    | `pid` | Trong khoảng 1 m đầu | **Xe nâng**: càng phải thẳng trước khi vào hốc pallet |
 
-   Với xe nâng, đặt thêm `fsm.align_at` = độ sâu càng vào hốc + 0.1 và `fsm.retreat_distance` ≥ 0.8: chưa thẳng hàng thì robot lùi ra làm lại thay vì đâm vào khối gỗ.
+   Với xe nâng, đặt thêm `fsm.align_at` = độ sâu càng vào hốc + 0.1 và `fsm.retreat_distance` ≥ 0.8: chưa thẳng hàng thì robot lùi ra làm lại thay vì đâm vào khối gỗ. Mũi càng ra xa vật rồi thì robot vừa lùi vừa xoay cho thẳng.
 
    Trên robot thật, bắt đầu với tốc độ tối đa 0.1 m/s (`law.v_max` hoặc `pid.v_max`).
 3. Các tham số chính:

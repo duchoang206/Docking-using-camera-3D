@@ -46,11 +46,11 @@ export async function openSettings() {
 function drawCar({ robot: r, mount }) {
   const root = $("car"), forks = r.forks ? r.fork_length : 0, right = r.front + forks, half = Math.max(r.width, forks && r.fork_outer) / 2;
   const px = (right + r.back) / Math.max(root.clientWidth - 90, 120);              // 1 px bằng bao nhiêu mm
-  const rows = forks ? 2 : 1, box = [-r.back - 64 * px, -half - 14 * px, right + r.back + 90 * px, 2 * half + (30 + 30 * rows) * px];
+  const under = r.front < 0, rows = 1 + !!forks + under, box = [-r.back - 64 * px, -half - 14 * px, right + r.back + 90 * px, 2 * half + (30 + 30 * rows) * px];
   root.setAttribute("viewBox", box.join(" "));
   root.style.aspectRatio = `${box[2]} / ${box[3]}`;
   const rect = (x, y, w, h) => svg("rect", { class: "car", x, y, width: w, height: h });
-  const out = [rect(-r.back, -r.width / 2, r.back + r.front, r.width)];
+  const out = [rect(-r.back, -r.width / 2, Math.max(r.back + r.front, 0), r.width)];
   if (forks) for (const y of [-r.fork_outer / 2, r.fork_outer / 2 - r.fork_width]) out.push(rect(r.front, y, forks, r.fork_width));
   const dim = (x1, y1, x2, y2, value, dx, dy) => {
     const flat = y1 === y2, k = 5 * px;
@@ -61,7 +61,7 @@ function drawCar({ robot: r, mount }) {
   };
   const low = half + 14 * px;
   dim(-r.back, low, 0, low, r.back, 0, 17);
-  dim(0, low, r.front, low, r.front, 0, 17);
+  dim(0, low + under * 60 * px, r.front, low + under * 60 * px, r.front, 0, 17);       // bánh dưới càng: tâm xe ở trước lưng càng
   dim(-r.back - 16 * px, -r.width / 2, -r.back - 16 * px, r.width / 2, r.width, -24, 5);
   if (forks) dim(r.front, low + 30 * px, right, low + 30 * px, r.fork_length, 0, 17);
   const c = 7 * px;

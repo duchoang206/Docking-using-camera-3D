@@ -18,6 +18,7 @@ from ..core.cloud import estimate_normals, finite_points, voxel_downsample
 from ..core.depth import DepthFrame
 from ..core.estimator import DockPoseEstimator, EstimatorParams, Status
 from ..core.geometry import R_LINK_FROM_OPTICAL, T_from_xyz_yaw, inv_T, pose2d, transform_points
+from ..core.rays import SideLimits
 from .objects import DeclarationError, spacing_for
 
 FRAMES = 12
@@ -38,7 +39,7 @@ def scan(frames, mount, name: str) -> tp.Template:
         raise DeclarationError("Chưa thấy mặt sàn: chúc camera xuống một chút rồi quét lại")
     T = replace(mount, x=0.0, y=0.0, yaw_deg=0.0).T_base_optical()
     P = transform_points(T, C.reshape(-1, 3)).reshape(C.shape)
-    S = _center_object(P)
+    S = _center_object(P, T)
     x, y, yaw, flat = _front(S)
     T_obj = inv_T(T_from_xyz_yaw(x, y, 0.0, yaw))
     Q = transform_points(T_obj, S)
@@ -50,7 +51,7 @@ def scan(frames, mount, name: str) -> tp.Template:
     Q = Q[((Q >= lo) & (Q <= hi)).all(axis=1)]
     t = tp.template_from_points(Q, transform_points(T_obj, T[:3, 3].reshape(1, 3))[0], voxel=voxel, name=name,
                                 meta={"source": "scan", "flat": flat, "open_top": True})
-    _try(t, P, T[:3, 3], (x, y, yaw))
+    _try(t, P, T, (x, y, yaw))
     return t
 
 
@@ -64,8 +65,8 @@ def _median(frames) -> DepthFrame:
     return DepthFrame(np.where(seen, mid, 0.0).astype(np.float32), frames[-1].rays, frames[-1].stamp)
 
 
-def _center_object(P: np.ndarray) -> np.ndarray:
-    """Các điểm (N, 3) của vật gần nhất nằm ở giữa hình, tách theo bề mặt liền nhau trong ảnh."""
+def _center_object(P: np.ndarray, T: np.ndarray) -> np.ndarray:
+    """Các điểm (N, 3) của vật gần nhất nằm ở giữa hình, tách theo bề mặt liền nhau trong ảnh. ``T``: vị trí camera."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
@@ -95,7 +96,10 @@ def _center_object(P: np.ndarray) -> np.ndarray:
     if not found:
         raise DeclarationError("Không thấy vật ở giữa hình: đặt vật ngay trước camera, cách 1 đến 2 m")
     x, S, row, col = min(found, key=lambda f: f[0])
-    if col.min() < 3 or col.max() > w - 4:
+    # Mép trái ảnh của camera stereo có một dải mù: vật bị cắt ở đó thì cột ngoài cùng không chạm mép ảnh.
+    first = np.unique(row, return_index=True)[1]
+    ends = SideLimits(P.reshape(-1, 3), T[:3, 3], T[:3, :3]).cuts(S[first], S[np.r_[first[1:], len(S)] - 1])
+    if col.min() < 3 or col.max() > w - 4 or max(cut.mean() for cut in ends) > 0.5:
         raise DeclarationError("Vật tràn ra ngoài hình: lùi camera ra xa hơn, và để vật cách đồ xung quanh "
                                "ít nhất 10 cm")
     # Bàn đứng gần: hai chân trước chỉ nối với mặt bàn ở phía trên khung hình, nên thành cụm khác và bị bỏ sót.
@@ -165,9 +169,10 @@ def _is_round(W: np.ndarray) -> bool:
     return r < 1.5 and np.std(np.hypot(*d.T) - r) < 0.006 and turn > math.radians(60)
 
 
-def _try(t, P, cam, expected) -> None:
+def _try(t, P, T, expected) -> None:
     """Đo lại chính cảnh vừa quét bằng mẫu mới: không ra đúng chỗ cũ thì mẫu này không dùng được."""
-    det = DockPoseEstimator(t, EstimatorParams.for_object(t)).process(finite_points(P.reshape(-1, 3)), cam)
+    det = DockPoseEstimator(t, EstimatorParams.for_object(t)).process(finite_points(P.reshape(-1, 3)), T[:3, 3],
+                                                                      R_base_optical=T[:3, :3])
     if det.status == Status.OK:
         x, y, yaw = pose2d(det.T_base_obj)
         turn = abs(math.degrees(math.remainder(yaw - expected[2], 2 * math.pi)))

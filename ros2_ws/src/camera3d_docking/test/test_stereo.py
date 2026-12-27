@@ -6,12 +6,13 @@ import pytest
 
 from camera3d_docking.cameras.virtual import SyntheticCamera
 from camera3d_docking.core.calibration import Mount
-from camera3d_docking.core.estimator import DockPoseEstimator, Status
+from camera3d_docking.core.estimator import DockPoseEstimator, EstimatorParams, Status
 from camera3d_docking.core.geometry import T_from_xyz_yaw, pose2d
 from camera3d_docking.core.pipeline import DockingPipeline
 from camera3d_docking.core.registration import IcpResult
+from camera3d_docking.core.shapes import Box
 from camera3d_docking.core.stereo import LEVELS, StereoNoise, realsense_filters
-from camera3d_docking.core.template import Template, resolve_template
+from camera3d_docking.core.template import Template, resolve_template, template_from_boxes
 
 FX = 446.8                                                  # D435 ở 848x480
 B = 0.050
@@ -133,3 +134,40 @@ def test_a_noisy_frame_that_turns_the_object_is_still_refused(pallet):
     assert not est._steady(weak, None)                                       # chưa bám được vật lần nào
     flat = IcpResult(weak.T_base_obj, observability=0.003, observability_mean=0.004)
     assert not est._steady(flat, weak.T_base_obj)                            # tường phẳng: phía nào cũng khớp
+
+
+# ---------------------------------------------------------------- dải mù ở mép ảnh
+CRATE = [Box((0.2, 0.0, 0.2), (0.4, 0.6, 0.4))]
+QUIET = StereoNoise(subpixel=0.02, fatten=0, holes=0.0)     # gần như chỉ còn dải mù, để thấy riêng ảnh hưởng của nó
+
+
+def crate_seen(x, y, **kw):
+    cam = SyntheticCamera(x, y, 0.0, boxes=CRATE, noise=QUIET, **kw)
+    t = template_from_boxes(CRATE, "thung")
+    return cam, DockingPipeline(t, Mount(cam.cam_x, 0.0, cam.cam_h, 0.0, math.degrees(cam.cam_pitch), 0.0),
+                                params=EstimatorParams.for_object(t))
+
+
+@pytest.mark.parametrize("gap", [0.36, 0.34, 0.325])
+def test_box_cut_by_the_blind_strip_is_not_followed_sideways(gap):
+    """Vật càng gần thì dải mù bên trái ảnh càng rộng. Nó che mất vài cm của thùng, còn chỗ bị che không phải mép thùng:
+    từng báo lệch ngang sai dần tới 2 cm ngay trước khi xe dừng."""
+    cam, pipe = crate_seen(0.25 + 0.7, 0.0)
+    assert pipe.update(cam.read(), (0.0, 0.0, 0.0)).status == Status.OK
+    cam.robot_pose = here = (0.7 - gap, 0.0, 0.0)
+    det = pipe.update(cam.read(), here)
+    assert det.status != Status.OK or abs(pose2d(det.T_base_obj)[1]) < 0.004, pose2d(det.T_base_obj)
+
+
+@pytest.mark.parametrize("y", [0.89, 0.91, 0.93])
+def test_box_cut_by_the_blind_strip_is_not_measured_off_centre(y):
+    cam, pipe = crate_seen(0.25 + 1.3, y)
+    det = pipe.update(cam.read())
+    assert det.status != Status.OK or abs(pose2d(det.T_base_obj)[1] - y) < 0.006, pose2d(det.T_base_obj)
+
+
+def test_box_near_the_image_border_but_whole_is_still_measured():
+    cam, pipe = crate_seen(0.25 + 1.3, 0.80)
+    det = pipe.update(cam.read())
+    assert det.status == Status.OK, det.message
+    assert pose2d(det.T_base_obj)[1] == pytest.approx(0.80, abs=0.006)

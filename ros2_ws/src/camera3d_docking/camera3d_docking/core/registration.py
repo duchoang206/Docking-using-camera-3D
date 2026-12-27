@@ -254,11 +254,11 @@ def _solid_run(y, lo: float, hi: float) -> tuple:
     return y[a[-1] if len(a) else 0], y[mid + b[0] if len(b) else -1]
 
 
-def _front_edges(Q, template, z_min: float, at_border, sparse: bool = False):
+def _front_edges(Q, template, z_min: float, cuts, sparse: bool = False):
     """Đặt mặt trước mẫu vào giữa hai mép thật: (cần dịch ngang bao nhiêu, số mép dùng, sai số bề rộng) m.
 
-    ``Q``: điểm cảnh DÀY (chưa voxel) trong frame vật. ``at_border(x, y)``: điểm nằm sát biên ảnh — ở đó vật
-    bị ảnh cắt, mép thấy được không phải mép vật, nên chỉ dùng mép kia. Sai số bề rộng 0: không đo được.
+    ``Q``: điểm cảnh DÀY (chưa voxel) trong frame vật. ``cuts(mép này, mép kia)``: mép nào chỉ là chỗ hình bị cắt, không
+    phải mép vật (``SideLimits.cuts``), để chỉ dùng mép còn lại. Sai số bề rộng 0: không đo được.
     ``sparse``: lidar, mỗi hàng chỉ có vài điểm nên gộp các hàng rộng bằng nhau và lấy nhóm nhiều điểm nhất. Mẫu
     của lidar 2D: mỗi hàng là một chân của vật.
     """
@@ -271,7 +271,7 @@ def _front_edges(Q, template, z_min: float, at_border, sparse: bool = False):
         same = which == int(np.argmax(count))
         row = np.where(np.isin(row, np.round(rows[same, 0] / 0.02)), 0, -1)
         rows = np.r_[0.0, np.median(rows[same, 1:], axis=0)][None]
-    left, right = [], []
+    found = []
     for z, y_min, y_max in rows:
         y = np.sort(S[row == round(z / 0.02), 1])
         if len(y) < 4:
@@ -288,18 +288,23 @@ def _front_edges(Q, template, z_min: float, at_border, sparse: bool = False):
                     continue
                 a, b = cut[cut < mid], cut[cut >= mid]
             first, last = y[a[-1] + 1 if len(a) else 0], y[b[0] if len(b) else -1]
-        left.append(math.nan if at_border(x0, first) else first - y_min)
-        right.append(math.nan if at_border(x0, last) else last - y_max)
+        found.append((z, first, last, y_min, y_max))
+    if not found:
+        return 0.0, 0, 0.0
+    z, first, last, y_min, y_max = np.array(found).T
+    left, right = first - y_min, last - y_max
+    if cuts is not None:
+        for side, cut in zip((left, right), cuts(*(np.c_[np.full(len(z), x0), y, z] for y in (first, last)))):
+            side[cut | (cut.mean() > 0.5 and not template.planar)] = math.nan      # quá nửa số hàng bị cắt: bỏ cả mép
     need = max(1, min(len(rows), 2 if template.planar else max(2, len(rows) // 4)))
-    e = [float(np.median(v)) if len(v) >= need else math.nan
-         for v in (np.array(k)[np.isfinite(k)] for k in (left, right))]
+    e = [float(np.median(v)) if len(v) >= need else math.nan for v in (k[np.isfinite(k)] for k in (left, right))]
     ok = [v for v in e if math.isfinite(v)]
     if template.planar and len(ok) == 2:                     # bề rộng tính từ chân ngoài cùng tới chân ngoài cùng
         return sum(ok) / 2, 2, right[-1] - left[0]
     return sum(ok) / max(len(ok), 1), len(ok), e[1] - e[0] if len(ok) == 2 else 0.0
 
 
-def _align_by_edges(dense, S, T_ob, template, whole, p, cam, fov, sparse=False):
+def _align_by_edges(dense, S, T_ob, template, whole, p, cam, cuts, sparse=False):
     """Vật mặt phẳng nhìn thẳng: point-to-plane không giữ được chiều ngang, nên đặt vật vào giữa hai mép
     đo được. Lấy trung bình HAI mép nên viền bị béo đều hai bên (camera stereo) không gây lệch. ``whole``: mẫu đủ
     mọi mặt; ``template`` có thể đã bỏ phần nhìn quá xiên, đem so bề rộng thì vật bị che nửa vẫn "đúng cỡ".
@@ -318,13 +323,9 @@ def _align_by_edges(dense, S, T_ob, template, whole, p, cam, fov, sparse=False):
     reach = 1.5 * np.abs([lo, hi]).max() + 0.3
     near = np.abs(dense - inv_T(T_ob)[:3, 3])[:, :2].max(axis=1) < reach
     Q = transform_points(T_ob, dense[near].astype(np.float64))
-    turn = math.atan2(T_ob[1, 0], T_ob[0, 0])                    # góc của trục base trong frame vật
-
-    def at_border(x, y):
-        a = math.atan2(y - cam_obj[1], x - cam_obj[0]) - turn
-        return fov is not None and not fov[0] + math.radians(0.8) < a < fov[1] - math.radians(0.8)
-
-    shift, edges, width_error = _front_edges(Q, whole, p.coverage_min_z, at_border, sparse)
+    T_bo = inv_T(T_ob)
+    shift, edges, width_error = _front_edges(
+        Q, whole, p.coverage_min_z, cuts and (lambda *ends: cuts(*(transform_points(T_bo, E) for E in ends))), sparse)
     if template.planar:
         # Đo 520 lần: tổng ny² của các điểm khớp từ 1 trở lên (thấy hông chân, vách xiên) thì khớp bề mặt lệch ngang
         # nhiều nhất 2.3 mm; dưới 1 thì tới 5 cm, còn hai mép luôn đúng cỡ vài mm.
@@ -337,12 +338,12 @@ def _align_by_edges(dense, S, T_ob, template, whole, p, cam, fov, sparse=False):
 
 
 def icp_point_to_plane(scene_base, template, T_init, params: IcpParams | None = None, nn=None,
-                       camera_pos_base=None, dense=None, fov=None, misses=None, ends=None) -> IcpResult:
+                       camera_pos_base=None, dense=None, cuts=None, misses=None, ends=None) -> IcpResult:
     """Khớp ``template`` vào ``scene_base`` (điểm trong base_link) từ pose ban đầu ``T_init``.
 
     ``T_init``/kết quả là T_base_obj (pose của vật trong base_link). ``nn`` là
     NearestTemplateGrid (tùy chọn, tăng tốc); ``camera_pos_base`` để tính coverage đúng phía.
-    ``dense`` (điểm chưa voxel) và ``fov`` (góc trái/phải ngoài cùng camera thấy) để định vị vật mặt phẳng
+    ``dense`` (điểm chưa voxel) và ``cuts`` (``SideLimits.cuts``: mép nào do hình bị cắt) để định vị vật mặt phẳng
     bằng hai mép; bỏ trống thì vật mặt phẳng thường bị báo suy biến. ``misses``: hàm nhận điểm trong base_link,
     trả True ở điểm ngoài khung hình (``View.misses``) để không đòi thấy phần đó. ``ends`` (lidar): hàm cho biết
     tia đi sát từng điểm dừng ở đâu (``RayView.ends``).
@@ -409,7 +410,7 @@ def icp_point_to_plane(scene_base, template, T_init, params: IcpParams | None = 
     flat = template.is_flat(p.coverage_min_z)
     if dense is None or cam is None or not (flat or template.planar):
         return _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, converged, 0, misses, ends)
-    T_ob, edges, width_error = _align_by_edges(dense, S, T_ob, fit, template, p, cam, fov, ends is not None)
+    T_ob, edges, width_error = _align_by_edges(dense, S, T_ob, fit, template, p, cam, cuts, ends is not None)
     res = _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, converged, edges, misses, ends)
     res.width_error = width_error
     if flat:

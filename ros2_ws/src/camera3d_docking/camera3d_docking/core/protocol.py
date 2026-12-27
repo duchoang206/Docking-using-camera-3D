@@ -61,7 +61,7 @@ def decode_odom(text: str):
 
 
 def decode_call(text: str) -> str | None:
-    """Robot gọi mã vật: $CALL,P1*CS hoặc {"dock": "P1"}. Chuỗi rỗng là bảo dừng ($STOP*CS, {"dock": ""}); None: dòng khác."""
+    """Robot gọi mã vật: $CALL,P1*CS hoặc {"dock": "P1"}. Chuỗi rỗng: bảo dừng ($STOP*CS, {"dock": ""}). None: dòng khác."""
     text = text.strip()
     try:
         if text.startswith("{"):

@@ -10,6 +10,7 @@ from functools import cached_property
 import numpy as np
 from scipy.spatial import cKDTree
 
+from .cloud import finite_points
 from .geometry import inv_T, make_T, transform_points
 
 
@@ -57,3 +58,83 @@ class RayView:
     def misses(self, points_base) -> np.ndarray:
         """(N,) bool: không có tia nào đi sát điểm này, nên có vật ở đó cảm biến cũng không thấy."""
         return np.isnan(self.ends(points_base)[:, 0])
+
+
+def image_axes(points):
+    """(3, 3) đổi trục ảnh (x phải, y xuống, z ra trước) sang trục của đám mây một camera, đoán từ chỗ có điểm: driver có
+    loại ghi z ra trước, có loại ghi x ra trước. None: không phải kiểu nào."""
+    if not len(points):
+        return None
+    m = np.median(points, axis=0)
+    k = int(np.abs(m).argmax())
+    if m[k] <= 0 or k == 1 or np.mean(np.asarray(points)[:, k] > 0) < 0.99:
+        return None
+    return np.eye(3) if k == 2 else np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
+
+
+class SideLimits:
+    """Mép vừa thấy là mép vật, hay chỉ là chỗ hình bị cắt?
+
+    Camera stereo luôn mù một dải ở mép trái ảnh, rộng đúng bằng khoảng cách hai ống kính ĐO NGAY TẠI VẬT (D435: 5 cm).
+    Vật càng gần thì dải đó chiếm càng nhiều ảnh, trong khi nền ở xa vẫn thấy tới sát mép, nên giới hạn chung của cả ảnh
+    không cho biết vật có bị cắt không. Dấu hiệu chắc chắn: cạnh mép thật, cùng hàng ảnh, phải thấy được thứ ở phía sau.
+
+    ``R_base_optical``: hướng camera, để biết điểm nào cùng một hàng ảnh. Bỏ trống thì chỉ xét được giới hạn chung.
+    """
+    CELL = 0.02        # cỡ ô khi đếm điểm, theo X/Z và Y/Z: 4 đến 9 điểm ảnh
+    STRIP = 0.15       # m: mép ảnh cách mép vật quá mức này thì không camera stereo nào mù rộng tới thế, khỏi phải nghi
+
+    def __init__(self, points_base, camera_pos_base, R_base_optical=None):
+        P = finite_points(points_base)
+        P = P[:: max(1, len(P) // 40_000) | 1]                       # bước lẻ: không rơi mãi vào cùng một cột ảnh
+        self.cam, self._first = np.reshape(camera_pos_base, (1, 3)).astype(float), None
+        if R_base_optical is None:                                  # coi như nhìn ngang, về phía có điểm
+            x, y = (P[:, :2] - self.cam[:, :2]).mean(axis=0) if len(P) else (1.0, 0.0)
+            c, s = np.array([x, y]) / max(np.hypot(x, y), 1e-9)
+            self._axes = np.array([[s, 0.0, c], [-c, 0.0, s], [0.0, -1.0, 0.0]])
+        else:
+            R = np.asarray(R_base_optical, dtype=float)
+            k = 1 if abs(R[2, 1]) >= abs(R[2, 0]) else 0             # trục ảnh gần phương thẳng đứng nhất
+            self._axes = np.c_[R[:, 1 - k], -np.sign(R[2, k]) * R[:, k], R[:, 2]]       # ngang ảnh, xuống, ra trước
+        u, v, z = self._project(P)
+        ok = (z > 0) & (np.abs(u) < 5.0) & (np.abs(v) < 5.0)
+        u, v = u[ok], v[ok]
+        self.known = len(u) > 100
+        if not self.known:
+            return
+        self.lo, self.hi, self.top = float(u.min()), float(u.max()), -np.inf
+        if R_base_optical is None:
+            return
+        self.top = float(v.min())
+        i, j = np.floor(v / self.CELL).astype(int), np.floor(u / self.CELL).astype(int)
+        self._row0, left = i.min(), j.min()
+        shape = i.max() - self._row0 + 1, j.max() - left + 1
+        n = np.bincount((i - self._row0) * shape[1] + j - left, minlength=shape[0] * shape[1]).reshape(shape)
+        seen = n >= 0.4 * np.median(n[n > 0])                        # vài điểm lạc trong dải mù thì chưa phải là thấy
+        none = ~seen.any(axis=1)
+        self._first = np.where(none, np.inf, (left + seen.argmax(axis=1)) * self.CELL)
+        self._last = np.where(none, -np.inf, (left + shape[1] - seen[:, ::-1].argmax(axis=1)) * self.CELL)
+
+    def _project(self, P):
+        q = (np.asarray(P, dtype=float) - self.cam) @ self._axes
+        z = np.maximum(q[:, 2], 1e-6)
+        return q[:, 0] / z, q[:, 1] / z, q[:, 2]
+
+    def cuts(self, one_side, other_side):
+        """Hai mép thấy được trên cùng những hàng đó, mỗi mép (N, 3) trong base_link: hai mảng (N,) bool, True ở chỗ mép
+        thấy được chỉ là chỗ hình bị cắt."""
+        a, b = self._project(one_side), self._project(other_side)
+        if not self.known:
+            return np.ones(len(a[0]), bool), np.ones(len(b[0]), bool)
+        low = a[0] < b[0]
+        return self._cut(*a, low), self._cut(*b, ~low)
+
+    def _cut(self, u, v, z, low):
+        room = np.where(low, u - self.lo, self.hi - u)               # tới mép ảnh
+        cut = (room < self.CELL) | (v - self.top < self.CELL)
+        if self._first is None:
+            return cut
+        i = np.floor(v / self.CELL).astype(int) - self._row0 + 1       # hàng ngay dưới, để không nhìn qua phía trên vật
+        i = np.clip(i, 0, len(self._first) - 1)
+        beyond = np.where(low, u - self._first[i], self._last[i] - u)        # tới chỗ xa nhất còn thấy trên hàng đó
+        return cut | ((room * z < self.STRIP) & (beyond < 2 * self.CELL))

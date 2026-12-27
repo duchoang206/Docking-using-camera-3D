@@ -54,6 +54,35 @@ def test_coordinates_with_odometry_survive_blind_zone(tpl):
     assert blind.error.remaining == pytest.approx(0.15, abs=0.01)
 
 
+@pytest.mark.parametrize("behind", [0.45, 0.90])
+def test_camera_behind_the_robot_centre_measures_until_it_no_longer_sees(tpl, behind):
+    """Xe nâng có bánh dưới càng: tâm xe ở trước camera tới 0,9 m. Mặt pallet đã ngang tâm xe mà camera còn thấy
+    trọn thì vẫn phải đo, không được chuyển sang đi mò theo bánh xe."""
+    mount = (-behind, 0.40, 15.0)
+    pipe = pl.DockingPipeline(tpl, Mount(-behind, 0.0, 0.40, 0.0, 15.0, 0.0))
+    cam = SyntheticCamera(1.5 - behind, 0.0, 0.0, mount=mount)
+    for gone in (0.0, 0.4, 0.8):                               # camera còn cách mặt pallet 1,5; 1,1; 0,7 m
+        cam.robot_pose = odom = (gone, 0.02, math.radians(2.0))
+        assert pipe.update(cam.read(), odom).status == Status.OK, gone
+        fix = pipe.coordinates(odom)
+        assert not fix.blind and fix.object_fixed == pytest.approx((1.5 - behind, 0.0, 0.0), abs=0.01)
+    near = pl.DockingPipeline(tpl, Mount(-behind, 0.0, 0.40, 0.0, 15.0, 0.0))
+    assert near.update(cam.read()).status == Status.OK          # tìm lại từ đầu ở chỗ đó cũng được
+
+
+@pytest.mark.parametrize("gap", [0.8, 0.25])
+def test_seeing_its_own_forks_does_not_disturb_the_measurement(tpl, gap):
+    """Camera ở lưng càng luôn thấy hai càng của chính xe, che một phần pallet khi mũi càng tới gần."""
+    pipe = pl.DockingPipeline(tpl, Mount(0.30, 0.0, 0.40, 0.0, 15.0, 0.0))
+    x = 0.30 + 1.15 + gap
+    cam = SyntheticCamera(x, 0.08, 6.0, mount=(0.30, 0.40, 15.0))
+    cam.extra = [s.Box((0.875, side * 0.19, 0.0625), (1.15, 0.16, 0.045)) for side in (-1, 1)]
+    for _ in range(3):
+        det = pipe.update(cam.read())
+    assert det.status == Status.OK, det.message
+    assert pipe.coordinates().object == pytest.approx((x, 0.08, math.radians(6.0)), abs=0.008)
+
+
 def test_rear_camera_backward_docking(tpl):
     """Camera sau, lùi vào pallet: sai số vẫn dương khi chưa tới."""
     mount = Mount(-0.40, 0.0, 0.30, 0.0, 10.0, 180.0)

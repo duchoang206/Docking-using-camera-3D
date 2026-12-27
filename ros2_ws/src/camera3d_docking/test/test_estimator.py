@@ -275,7 +275,10 @@ def test_front_in_view_and_no_search_when_blind():
 
     assert view(1.8)[0] and view(1.0)[0]
     assert not view(0.40)[0]                      # camera còn cách 0.15 m: hai khối ngoài ra khỏi ảnh
-    assert not view(0.20, cam_x=-0.3)[0]          # camera thấy, nhưng ROI (x >= 0.25) đã cắt mất
+    assert view(0.20, cam_x=-0.3)[0]              # camera nằm sau tâm xe: vùng tìm lùi theo, còn thấy thì còn đo
+    short = e.DockPoseEstimator(est.template, e.EstimatorParams(roi_min=(0.9, -1.5, 0.03)))
+    seen, P, cam, true = view(0.80)
+    assert seen and not short.front_in_view(P, cam, true)           # camera thấy, nhưng vùng tìm đã cắt mất
     assert view(1.8, cam_y=2.2)[0]                # còn xa mà vật lệch khỏi ảnh: vẫn được tìm lại
     seen, P, cam, true = view(0.10)               # camera đã qua mặt trước 0.15 m
     assert not seen

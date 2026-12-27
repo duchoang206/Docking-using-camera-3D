@@ -6,7 +6,7 @@ import socket
 import numpy as np
 import pytest
 
-from camera3d_docking.app import engine as engine_module
+from camera3d_docking.app import dock, engine as engine_module
 from camera3d_docking.app.engine import Engine
 from camera3d_docking.app.objects import DeclarationError
 from camera3d_docking.cameras.virtual import SyntheticCamera
@@ -85,6 +85,19 @@ def test_robot_that_backs_in_under_a_cart(tmp_path):
     assert min(p["v"] for p in driving) < -0.15 and max(p["v"] for p in driving) <= 0.0
     first = next(p for p in driving if p["ok"])
     assert first["object"][0] < -1.0 and first["goal"][0] < -1.5 and abs(first["goal"][2]) < 0.3       # vật ở sau lưng xe
+
+
+def test_forklift_with_its_wheels_under_the_forks_backs_into_the_pallet(tmp_path):
+    """Kiểu xe nâng tự hành hay gặp nhất: càng ở phía đuôi, bánh tải dưới càng, camera ở lưng càng nhìn về sau."""
+    b = Bench(tmp_path, robot={**dict(dock.ROBOTS)["Xe nâng, bánh dưới càng"], "side": "back"}, mount={"x": -900},
+              demo={"angle": 7, "lateral": 120, "distance": 2000})
+    assert b.step(2)["pose"]["angle_deg"] == pytest.approx(7, abs=0.5)
+    assert b.e.dock("P1")["goal_mm"] == 850                      # tâm xe dừng ở trong pallet
+    end = b.until_over()
+    assert end["state"] == "DOCKED", end
+    along, side, turn = b.where()
+    assert along == pytest.approx(0.85, abs=0.03) and abs(side) < 0.003 and abs(abs(turn) - 180) < 0.3
+    assert max(p["v"] for p in b.sent if "v" in p) <= 0.0        # chỉ lùi, không tiến
 
 
 def test_virtual_car_can_be_taken_back_out(tmp_path):

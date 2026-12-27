@@ -11,12 +11,13 @@ from camera3d_docking.core import shapes as s
 from camera3d_docking.core.calibration import Mount
 from camera3d_docking.core.estimator import DockPoseEstimator, EstimatorParams, Status
 from camera3d_docking.core.geometry import pose2d, transform_points
+from camera3d_docking.core.stereo import StereoNoise
 
 MOUNT = Mount(0.0, 0.0, 0.30, 0.0, 10.0, 0.0)
 
 
-def frames(boxes, x, y, yaw, n=scan.FRAMES, extra=(), seed=0, mount=(0.0, 0.30, 10.0)):
-    cam = SyntheticCamera(x, y, yaw, frames=n, boxes=boxes, seed=seed, mount=mount)
+def frames(boxes, x, y, yaw, n=scan.FRAMES, extra=(), seed=0, mount=(0.0, 0.30, 10.0), **kw):
+    cam = SyntheticCamera(x, y, yaw, frames=n, boxes=boxes, seed=seed, mount=mount, **kw)
     cam.extra = list(extra)
     return list(cam)
 
@@ -64,6 +65,19 @@ def test_pallet_can_be_scanned_from_any_usual_place(pose):
         assert det.status == Status.OK and off < 0.015 and angle == pytest.approx(yaw, abs=1.0), \
             (det.message, x, y, yaw, off, angle)
         assert det.quality["inlier_ratio"] > 0.85
+
+
+@pytest.mark.parametrize("y, whole", [(0.35, False), (0.25, True)])
+def test_object_partly_in_the_blind_strip_is_not_scanned_narrower(y, whole):
+    """Camera stereo mù một dải ở mép trái ảnh. Quét thiếu 5 cm thì mẫu hẹp hơn thật, và sau đó lần nào đo cũng lệch."""
+    quiet = StereoNoise(subpixel=0.02, fatten=0, holes=0.0)
+    shot = frames(block(0.4, 1.0, 0.4), 0.9, y, 0.0, n=3, noise=quiet)
+    if not whole:
+        with pytest.raises(DeclarationError, match="tràn ra ngoài hình"):
+            scan.scan(shot, MOUNT, "ban")
+        return
+    lo, hi = scan.scan(shot, MOUNT, "ban").bounds
+    assert hi[1] - lo[1] == pytest.approx(1.0, abs=0.02)
 
 
 def test_picks_the_object_in_the_middle_and_leaves_the_rest_out():

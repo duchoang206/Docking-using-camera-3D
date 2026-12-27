@@ -138,14 +138,14 @@ def main(argv=None) -> int:
                         cam = SyntheticCamera(d, lat, yaw, boxes=seen, noise=LEVELS[args.d435],
                                               seed=int(rng.integers(1 << 30)))
                         cam.extra, T = extra, cam.T_base_optical
-                        P, eye = g.transform_points(T, finite_points(cam.read().cloud().reshape(-1, 3))), T[:3, 3]
+                        P = g.transform_points(T, finite_points(cam.read().cloud().reshape(-1, 3)))
                     else:
                         sc = syn.render_scene([(seen, d, lat, np.radians(yaw))], extra_boxes=extra, noise=noise, rng=rng)
-                        P, eye = sc["points_base"], sc["camera_pos_base"]
+                        P, T = sc["points_base"], sc["T_base_optical"]
                     est.reset()
-                    det = est.process(P, eye)
+                    det = est.process(P, T[:3, 3], R_base_optical=T[:3, :3])
                     prior = g.T_from_xyz_yaw(d + 0.02, lat - 0.02, 0.0, np.radians(yaw + 1.0))
-                    det_t = est.process(P, eye, prior_T_base_obj=prior)
+                    det_t = est.process(P, T[:3, 3], prior_T_base_obj=prior, R_base_optical=T[:3, :3])
                     search, track = det.timings["total"], det_t.timings["total"]
                 if det.T_base_obj is not None:
                     x, y, t = g.pose2d(det.T_base_obj)

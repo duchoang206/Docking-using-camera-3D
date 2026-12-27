@@ -1,0 +1,7 @@
+# Mở thêm cổng UDP để robot gửi odometry và gọi mã vật vào ứng dụng (trong ứng dụng khai cổng 5006).
+# start.bat và start.sh tự ghép file này khi có biến ODOM_PORT. Để riêng vì cổng bận thì container không chạy được,
+# mà chỉ đo góc thì không cần cổng này.
+services:
+  app:
+    ports:
+      - "${BIND:-127.0.0.1}:${ODOM_PORT:-5006}:5006/udp"

@@ -1,19 +1,20 @@
 # Đo góc lệch của pallet và vật bất kỳ bằng camera 3D hoặc lidar
 
-Cắm camera 3D hoặc nối lidar, khai báo kích thước của vật, ứng dụng báo ngay vật đang **lệch bao nhiêu độ**, lệch ngang bao nhiêu và còn cách bao xa. Kết quả hiện trên trình duyệt và gửi được cho robot để chạy PID hoặc dẫn đường.
+Cắm camera 3D hoặc nối lidar, khai báo kích thước của vật, ứng dụng báo ngay vật đang **lệch bao nhiêu độ**, lệch ngang bao nhiêu và còn cách bao xa. Kết quả hiện trên trình duyệt và gửi được cho robot. Khai thêm số đo của xe thì ứng dụng lái xe vào luôn: robot chỉ cần gọi mã vật.
 
 ![Ứng dụng đang đo góc lệch của pallet](knowledge/ung-dung/do-goc.gif)
 
 - **Vật nào cũng được:** pallet, thùng, tủ, bàn, xe đẩy, kệ kho, trạm sạc, file CAD, hoặc quét thẳng bằng camera.
 - **Không phải huấn luyện AI**, không cần card đồ họa, không cần mạng khi chạy.
 - **Camera:** Intel RealSense dòng D400, Orbbec, Luxonis OAK-D.
+- **Tự vào vật như hệ RCS:** xỏ càng vào pallet, chui gầm xe đẩy, hoặc dừng trước mặt vật. [Cách cho xe vào](#bước-7-cho-xe-tự-vào-vật).
 - **Lidar:** loại 3D quay từ 16 tia, Livox Mid-360, và lidar 2D. [Cách nối lidar](#dùng-lidar-thay-cho-camera).
 - **Máy tính:** Windows 10/11 hoặc Ubuntu, chạy trong Docker. Windows chưa có Docker vẫn chạy được.
 
 > [!IMPORTANT]
 > Mọi con số trong tài liệu này đo trên dữ liệu mô phỏng có nhiễu giống camera stereo và lidar. Ứng dụng chưa được thử với camera, lidar và robot thật. Trước khi cho xe tự chạy, hãy so kết quả với thước theo [mục Đo kiểm bằng thước](#bước-6-đo-kiểm-bằng-thước-trước-khi-cho-xe-chạy).
 
-**Mục lục:** [Cài đặt](#cài-đặt) · [Hướng dẫn sử dụng](#hướng-dẫn-sử-dụng) · [Nối với robot](#bước-5-nối-với-robot) · [Đo kiểm bằng thước](#bước-6-đo-kiểm-bằng-thước-trước-khi-cho-xe-chạy) · [Dùng lidar](#dùng-lidar-thay-cho-camera) · [Khi chưa nhận ra vật](#khi-ứng-dụng-chưa-nhận-ra-vật) · [Độ chính xác](#độ-chính-xác) · [Giới hạn](#giới-hạn) · [Docking, ROS 2, Nav2](#tự-lái-vào-vật-pid-ros-2-nav2) · [Cách hoạt động](#cách-hoạt-động) · [Dành cho lập trình viên](#dành-cho-lập-trình-viên)
+**Mục lục:** [Cài đặt](#cài-đặt) · [Hướng dẫn sử dụng](#hướng-dẫn-sử-dụng) · [Nối với robot](#bước-5-nối-với-robot) · [Đo kiểm bằng thước](#bước-6-đo-kiểm-bằng-thước-trước-khi-cho-xe-chạy) · [Cho xe tự vào vật](#bước-7-cho-xe-tự-vào-vật) · [Dùng lidar](#dùng-lidar-thay-cho-camera) · [Khi chưa nhận ra vật](#khi-ứng-dụng-chưa-nhận-ra-vật) · [Độ chính xác](#độ-chính-xác) · [Giới hạn](#giới-hạn) · [ROS 2, Nav2](#tự-lái-vào-vật-pid-ros-2-nav2) · [Cách hoạt động](#cách-hoạt-động) · [Dành cho lập trình viên](#dành-cho-lập-trình-viên)
 
 ---
 
@@ -116,7 +117,7 @@ Giao diện không có mật khẩu: chỉ mở cho máy khác trong mạng nộ
 
 Bấm **Khai báo vật mới**, chọn loại, nhập kích thước. Hình bên phải đổi theo số bạn nhập; phần màu cam là **mặt trước**, tức mặt quay về phía camera.
 
-![Màn hình khai báo xe đẩy](knowledge/ung-dung/khai-bao.png)
+![Màn hình khai báo pallet](knowledge/ung-dung/khai-bao.png)
 
 | Loại | Dùng cho | Cần đo |
 |---|---|---|
@@ -132,6 +133,8 @@ Bấm **Khai báo vật mới**, chọn loại, nhập kích thước. Hình bê
 ![Các loại vật khai báo được](knowledge/ung-dung/cac-loai-vat.png)
 
 Bấm **Lưu và đo**. Ứng dụng nhớ mọi vật đã khai, lần sau chỉ chọn tên trong ô **Đang đo**.
+
+Phần *Xe vào vật thế nào?* và hình *Xe dừng ở đây* chỉ cần tới khi cho xe tự chạy ([bước 7](#bước-7-cho-xe-tự-vào-vật)). Chỉ đo góc thì bỏ qua.
 
 **Quét thay vì đo.** Đặt vật ngay trước camera, cách 1 đến 2 m, mặt phẳng nhất quay về camera, xung quanh trống 10 cm. Vạch cam đi qua vật thì bấm **Quét vật**. Camera chỉ thấy mặt trước nên chiều sâu của vật không được ghi lại; góc lệch không bị ảnh hưởng.
 
@@ -149,7 +152,7 @@ Viền cam bám đúng mặt trước vật trong hình nghĩa là ứng dụng 
 |---|---|
 | **Góc lệch** | Xe phải xoay sang **trái** bấy nhiêu độ thì song song với hướng vào vật |
 | **Lệch ngang** | Xe đang ở bên trái đường tâm của vật, phải dịch sang **phải** |
-| **Khoảng cách** | Từ camera tới mặt trước vật, đo vuông góc với mặt đó |
+| **Khoảng cách** | Từ camera tới mặt trước vật, đo vuông góc với mặt đó. Đã khai camera nằm đâu trên xe thì tính từ tâm xe |
 
 Trên giao diện, chiều được ghi bằng chữ ("Xoay xe sang trái"), còn số gửi cho robot thì mang dấu.
 
@@ -164,7 +167,7 @@ Góc và lệch ngang tại chỗ đó về 0, từ đó mọi kết quả đư�
 
 ### Bước 5. Nối với robot
 
-Vào **Cài đặt → Gửi kết quả cho robot**. Có ba cách lấy kết quả, dùng cách nào cũng được:
+Vào **Cài đặt → Nối với robot**. Có ba cách lấy kết quả, dùng cách nào cũng được:
 
 | Cách | Cấu hình | Nhận được |
 |---|---|---|
@@ -177,17 +180,17 @@ Vào **Cài đặt → Gửi kết quả cho robot**. Có ba cách lấy kết q
 Gói JSON (đơn vị ghi trong tên; các trường còn lại là mét và radian):
 
 ```json
-{"ok": true, "status": "OK", "angle_deg": 8.03, "lateral_mm": 150.9, "distance_mm": 1499.8,
- "remaining": 1.1498, "lateral": 0.1509, "heading": -0.1402, "age": 0.108, "seq": 15,
- "object": [1.5061, 0.0601, 0.1402], "goal": [1.1596, 0.0112, 0.1402], "staging": [-0.0782, -0.1634, 0.1402]}
+{"ok": true, "status": "OK", "angle_deg": 8.01, "lateral_mm": 150.1, "distance_mm": 1499.8,
+ "remaining": 1.1498, "lateral": 0.1501, "heading": -0.1397, "age": 0.1, "seq": 17,
+ "object": [1.5061, 0.0602, 0.1397], "goal": [1.1595, 0.0115, 0.1397], "staging": [-1.019, -0.2949, 0.1397]}
 ```
 
 | Trường | Nghĩa |
 |---|---|
 | `ok` | `false` là chưa có kết quả tin được, **robot phải dừng**. Lý do nằm ở `status` |
 | `angle_deg`, `lateral_mm`, `distance_mm` | Ba số trên màn hình, có dấu theo bảng ở bước 3 |
-| `remaining`, `lateral`, `heading` | Sai số đưa vào PID: quãng còn lại tới chỗ dừng (theo ô *Xe dừng cách mặt vật*), lệch ngang, góc xe so với đường vào (dương là xe đang quay sang trái, tức ngược dấu `angle_deg`) |
-| `object`, `goal`, `staging` | `[x, y, góc]` của vật, của chỗ dừng và của điểm chuẩn bị cách vật 1,6 m, tính từ xe: x tới trước, y sang trái. Dùng cho dẫn đường |
+| `remaining`, `lateral`, `heading` | Sai số đưa vào PID: quãng còn lại tới chỗ dừng (chỗ vẽ ở hình *Xe dừng ở đây* trong trang **Vật**), lệch ngang, góc xe so với đường vào (dương là xe đang quay sang trái, tức ngược dấu `angle_deg`) |
+| `object`, `goal`, `staging` | `[x, y, góc]` của vật, của chỗ dừng và của chỗ nên đứng trước khi vào, tính từ xe: x tới trước, y sang trái. Dùng cho dẫn đường |
 
 Ví dụ nhận bằng Python trên robot:
 
@@ -217,7 +220,7 @@ Vài điều cần biết khi nối:
 
 - Trong Docker, `127.0.0.1` là chính container. Chương trình nhận chạy ngay trên máy đó thì điền `host.docker.internal:5005`.
 - Cổng nối tiếp trên Windows chỉ dùng được khi chạy không qua Docker (`.\start.bat -NoDocker`).
-- Quá gần thì camera không còn thấy đủ mặt trước, nên đặt *Xe dừng cách mặt vật* từ 300 mm trở lên. Muốn vào sâu hơn, như đưa càng vào pallet, thì phải có odometry: xem [Tự lái vào vật](#tự-lái-vào-vật-pid-ros-2-nav2).
+- Muốn tự viết phần lái như ví dụ trên thì chỗ dừng phải để camera còn cách mặt vật ít nhất 300 mm; gần hơn thì camera không còn thấy đủ mặt trước. Muốn vào sâu hơn, như đưa càng vào pallet, thì phải có odometry và để ứng dụng lái: [bước 7](#bước-7-cho-xe-tự-vào-vật).
 - Camera không nằm giữa xe thì điền *Nằm trước tâm xe*, *Nằm bên trái tâm xe* trong **Cài đặt**, mọi số sẽ tính từ tâm xe.
 - Ứng dụng không tránh vật cản. Xe phải có nút dừng khẩn và cảm biến an toàn riêng.
 
@@ -249,6 +252,92 @@ Một lần đo **đạt** khi góc sai không quá 0,5°, ngang sai không quá
 - Không đạt vì nhận ra quá ít: xem [mục dưới](#khi-ứng-dụng-chưa-nhận-ra-vật).
 
 Đo xong bấm **Tải bảng (.csv)** để mở bằng Excel, và **Tải cả hình đã ghi (.zip)** để giữ lại: trong đó có hình thật của từng lần đo. Sửa bộ nhận dạng xong thì chấm lại trên đúng những hình đó bằng lệnh ở [mục lập trình viên](#dành-cho-lập-trình-viên).
+
+### Bước 7. Cho xe tự vào vật
+
+Cách làm giống hệ điều phối RCS-2000 của Hikrobot: khai số đo của xe và của từng loại pallet, xe đẩy **một lần**, sau đó robot chỉ cần gọi **mã vật**. Ứng dụng tự tính chỗ dừng, độ cao càng, rồi phát lệnh tốc độ cho xe. Hãy làm xong bước 6 trước.
+
+![Xe ảo tự vào pallet](knowledge/ung-dung/cho-xe-vao.gif)
+
+**Khai số đo xe.** Vào **Cài đặt → Xe**, bấm mẫu gần giống xe của bạn rồi sửa từng số cho đúng.
+
+![Phần khai số đo xe trong trang Cài đặt](knowledge/ung-dung/khai-xe.png)
+
+- *Tâm xe* là điểm giữa hai bánh cố định (bánh không xoay hướng), thường cũng là gốc mà odometry của xe đang dùng. Xe nâng có bánh tải nằm dưới càng thì tâm xe ở phía trước lưng càng: nhập số âm vào ô *Tâm xe tới mép phía vào*, như mẫu *Xe nâng, bánh dưới càng*.
+- *Nằm trước tâm xe*, ở phần *Vị trí lắp trên xe* ngay phía trên, là khoảng cách từ tâm xe tới camera, tính về phía xe vào vật. Camera nằm ở phía ngược lại thì nhập số âm: xe có bánh dưới càng, camera ngay lưng càng, thì bằng đúng số ở ô trên. Số này sai bao nhiêu thì xe dừng sai bấy nhiêu.
+- Xe vào vật bằng đuôi, camera gắn phía đuôi, thì chọn *Đuôi xe*. Lệnh tốc độ tự đổi dấu.
+- Kiểm lại hết rồi mới đánh dấu *Các số dưới đây đúng với xe thật*. Chưa đánh dấu thì ứng dụng chỉ cho xe ảo chạy.
+
+**Khai cách vào cho từng vật.** Mở vật trong trang **Vật**, đặt *Mã vật* và chọn *Cách xe vào*. Hình bên cạnh vẽ đúng tỷ lệ xe đứng ở đâu khi dừng, và báo ngay nếu xe không lọt.
+
+![Ba cách vào: xỏ càng, chui gầm, dừng trước mặt](knowledge/ung-dung/ba-cach-vao.png)
+
+| Cách xe vào | Dùng cho | Xe dừng ở đâu |
+|---|---|---|
+| **Xỏ càng** | Pallet, xe có càng | Lưng càng cách mặt pallet đúng số đã khai, thường 50 mm |
+| **Chui gầm** | Xe đẩy, bàn, kệ có chân; xe thấp | Tâm xe ở giữa gầm vật, hoặc sâu thêm bao nhiêu tùy bạn khai |
+| **Dừng trước mặt** | Thùng, trạm sạc, băng tải | Mũi xe cách mặt vật đúng số đã khai |
+
+**Thử bằng xe ảo.** Chọn camera ảo, về trang **Đo**, kéo ba thanh trượt để đặt chỗ xuất phát rồi bấm **Cho xe vào**. Xe ảo có trễ, bánh đo sai 1% quãng đường và trôi 0,5° mỗi mét như xe thật. Bấm **Đưa xe ra chỗ cũ** để thử lại.
+
+**Nối với robot thật.** Gọi bằng cách nào cũng được:
+
+| Gọi qua | Vào vật mã P1 | Dừng xe |
+|---|---|---|
+| **HTTP** | `POST /api/dock` với `{"code": "P1"}` | `{"stop": true}` |
+| **UDP**, gửi tới cổng khai ở *Nhận odometry ở cổng UDP* | `{"dock": "P1"}` | `{"dock": ""}` |
+| **Cổng nối tiếp** | `$CALL,P1*4F` | `$STOP*18` |
+
+```bash
+curl -X POST http://<IP máy đo>:8765/api/dock -H "Content-Type: application/json" -d '{"code": "P1"}'
+```
+
+Từ lúc gọi, gói JSON ở bước 5 có thêm:
+
+```json
+{"v": 0.2, "w": 0.001,
+ "dock": {"code": "P1", "state": "APPROACH", "running": true, "lift_mm": 85, "message": "Đang tiếp cận",
+          "remaining_mm": 1497.9, "lateral_mm": -3.1, "angle_deg": -0.67}}
+```
+
+| Trường | Nghĩa |
+|---|---|
+| `v`, `w` | Tốc độ tâm xe phải chạy ngay lúc này: `v` là m/s, âm thì lùi; `w` là rad/s, dương thì quay sang trái |
+| `state` | `WAIT_DETECTION` đang tìm vật · `APPROACH` đang vào · `BLIND` đoạn cuối, đi theo odometry · `RETREAT` lùi ra để vào lại · `DOCKED` đã tới · `FAILED` không vào được, lý do ở `message` · `IDLE` đã dừng theo lệnh |
+| `lift_mm` | Độ cao mà mặt trên của càng hoặc bàn nâng phải ở. Khi `DOCKED` nó đổi thành độ cao nâng vật lên. Robot tự nâng, ứng dụng không điều khiển càng |
+
+Xe chạy bằng một bánh lái, như xe nâng, thì tự đổi `v`, `w` ra góc lái: gọi `L` là khoảng cách từ tâm xe tới bánh lái (mét, bánh lái nằm phía sau thì lấy số âm), góc lái bằng `atan(w × L / v)` và tốc độ bánh lái bằng `√(v² + (w × L)²)`.
+
+Qua cổng nối tiếp, `v` và `w` nằm ở hai số cuối của dòng `$DOCK` (mm/s và mrad/s); sau nó có thêm dòng `$TASK,P1,APPROACH,85*5B` ghi mã vật, trạng thái và `lift_mm`.
+
+**Gửi odometry.** Tới gần thì camera không còn thấy đủ mặt trước vật, nên đoạn cuối xe đi theo số đo của bánh xe. Robot gửi chỗ đứng của nó 10 tới 50 lần mỗi giây, gốc tọa độ ở đâu cũng được:
+
+- UDP: `{"x": 1.2, "y": -0.035, "yaw": 0.087}` (mét, radian, quay trái là dương) tới cổng khai ở *Nhận odometry ở cổng UDP*.
+- Cổng nối tiếp: `$ODOM,1200,-35,87*02` (mm và phần nghìn radian).
+
+Chạy bằng Docker thì khai cổng **5006** trong ứng dụng, và khởi động kèm hai biến sau để robot gửi tới được:
+
+```powershell
+$env:BIND = "0.0.0.0"; $env:ODOM_PORT = "5006"; .\start.bat
+```
+
+```bash
+BIND=0.0.0.0 ODOM_PORT=5006 ./start.sh
+```
+
+**Lúc gọi, xe phải đứng ở đâu.** Đưa xe tới gần chỗ ghi ở dòng *Bắt đầu vào khi tâm xe cách mặt vật…* trong trang **Vật**, đầu vào quay về phía vật, sao cho vật nằm trọn trong hình. Lệch quá mức dưới đây thì ứng dụng từ chối và nói lý do:
+
+| | Có odometry | Không có odometry |
+|---|---|---|
+| Lệch ngang | tới 35 cm | tới 10 cm |
+| Góc lệch | tới 25° | tới 10° |
+| Cách vào dùng được | Cả ba | Chỉ *Dừng trước mặt*, khi camera còn cách vật chừng 0,65 lần bề rộng vật, tối thiểu 30 cm |
+
+> [!WARNING]
+> - Robot phải tự dừng khi `ok` là `false`, và khi quá **0,5 giây** không nhận được gói mới.
+> - Ứng dụng không tránh vật cản. Xe phải có nút dừng khẩn và cảm biến an toàn riêng.
+> - Lần đầu: kê bánh lái khỏi sàn, gọi thử để xem bánh quay đúng chiều; rồi đặt *Chạy vào nhanh nhất* 50 mm/s và đứng cạnh nút dừng khẩn.
+> - Phần này mới chạy trong mô phỏng, chưa thử trên xe thật. Kết quả mô phỏng ở mục [Độ chính xác](#độ-chính-xác).
 
 ---
 
@@ -339,7 +428,7 @@ Cách xử lý dữ liệu lidar, độ chính xác từng loại và các chỗ
 | Chưa thấy mặt sàn | Camera nhìn ngang, hoặc sàn bóng, sàn đen | Chúc camera xuống. Vẫn không được thì bỏ chọn *Tự tính độ cao* trong **Cài đặt** và nhập số đo |
 | Chưa thấy vật | Vật quá gần, quá xa, hoặc ngoài khung hình | Để vật cách 0,5 đến 2,5 m, tốt nhất khoảng 1,2 m, thấy trọn mặt trước |
 | Thấy vật nhưng chưa khớp khai báo | Kích thước khai sai, vật bị che, có đồ đứng sát hai bên, hoặc đứng quá gần | Đo lại mặt trước; để trống 10 cm hai bên; lùi ra; hoặc quét bằng camera |
-| Chưa đủ để tính góc | Chỉ thấy một phần mặt phẳng, không thấy mép trái, mép phải | Lùi ra cho thấy cả hai mép |
+| Chưa đủ để tính góc | Không thấy rõ mép trái hoặc mép phải của mặt trước. Mép trái ảnh còn có một [dải mù](#giới-hạn) | Đưa vật vào giữa hình, hoặc lùi camera ra |
 | Có hai vật giống nhau | Hai vật cùng loại trong hình, cách nhau không rõ vật nào | Xoay camera để chỉ còn một vật |
 | Hốc càng bị bịt | Trước mặt là thùng đặc, hoặc hốc pallet có đồ chắn | Đúng là pallet thì dọn hốc càng; là thùng thì khai lại loại *Thùng* |
 | Camera quá gần vật | Mặt trước đã ra khỏi khung hình | Lùi ra |
@@ -369,15 +458,15 @@ Góc nhảy lung tung hoặc hình nhiều lỗ đen: tránh nắng chiếu th�
 | Vật (rộng × sâu × cao, cm) | Nhận được | Góc | Lệch ngang | Khoảng cách |
 |---|---|---|---|---|
 | Pallet EUR | 48/48 | 0,3° | 3 mm | 4 mm |
-| Xe đẩy có kệ dưới 60×90×90 | 45/48 | 0,6° | 3 mm | 7 mm |
+| Xe đẩy có kệ dưới 60×90×90 | 47/48 | 0,6° | 3 mm | 7 mm |
 | Bàn 120×60×75 | 46/48 | 0,2° | 3 mm | 8 mm |
 | Vật hình chữ L 60×30×50 | 48/48 | 0,3° | 8 mm | 2 mm |
-| Tủ 80×60×180 | 43/48 | 0,3° | 9 mm | 1 mm |
+| Tủ 80×60×180 | 45/48 | 0,2° | 9 mm | 1 mm |
 | Thùng 60×40×40 | 46/48 | 0,4° | 9 mm | 1 mm |
 | Thùng 40×40×40 | 48/48 | 1,0° | 10 mm | 2 mm |
 | Thùng 30×20×15 | 48/48 | 0,9° | 6 mm | 2 mm |
 | Thùng 15×15×15 | 46/48 | 3,1° | 6 mm | 3 mm |
-| Thùng rộng 160×60×80 | 42/48 | 0,1° | 24 mm | 1 mm |
+| Thùng rộng 160×60×80 | 39/48 | 0,1° | 15 mm | 1 mm |
 
 Những lần không nhận được, ứng dụng báo lý do và không đưa ra số nào. Vật càng hẹp thì góc càng khó đo, thùng 15 cm từng có lần sai 4,5°; vật rất rộng đứng gần thì hai mép ra khỏi hình nên lệch ngang kém đi.
 
@@ -402,6 +491,20 @@ Những lần không nhận được, ứng dụng báo lý do và không đưa 
 
 Theo từng khoảng cách, khi có đồ xung quanh và với vật khác: [tài liệu lidar](knowledge/XU_LY_LIDAR.md#đo-được-chính-xác-tới-đâu).
 
+**Cho xe tự vào vật** ([bước 7](#bước-7-cho-xe-tự-vào-vật)). Cả vòng chạy như thật: camera ảo đo, ứng dụng tính tốc độ, xe ảo có trễ, bánh đo sai 1% quãng đường và trôi 0,5° mỗi mét. Xe bắt đầu lệch ngẫu nhiên, ngang tới 35 cm và góc tới 25°. Hai cột sai là sai số **lớn nhất** lúc xe dừng.
+
+| Cách vào, xe mẫu | Nhiễu nhẹ: vào được | Sai ngang; góc | Nhiễu giống D435: vào được | Sai ngang; góc |
+|---|---|---|---|---|
+| Xỏ càng, *Xe nâng có càng* | 20/20 | 0,3 mm; 0,12° | 10/10 | 0,4 mm; 0,14° |
+| Xỏ càng, *Xe nâng, bánh dưới càng* | 20/20 | 0,3 mm; 0,05° | 10/10 | 1,4 mm; 0,14° |
+| Chui gầm xe đẩy | 20/20 | 3,3 mm; 0,47° | 10/10 | 3,0 mm; 0,46° |
+| Dừng trước mặt thùng | 18/20 | 1,3 mm; 0,98° | 10/10 | 0,7 mm; 0,47° |
+
+- Những lần không vào được là lúc bắt đầu xe quay đi quá nhiều, vật ra ngoài khung hình: xe đứng yên và báo lý do.
+- Theo hướng đi, xe dừng khi còn cách đích chừng 1 cm. Chui gầm thì từ quá 4 mm tới hụt 25 mm, vì cả đoạn cuối chỉ dựa vào bánh xe.
+- Một lượt mất 13 đến 18 giây ở 200 mm/s. Tới gần mà chưa thẳng thì xe tự lùi ra vào lại, thêm chừng 13 giây. Với nhiễu giống D435, xỏ càng phải vào lại ở khoảng một nửa số lượt.
+- Xe thật sẽ kém hơn: ở đây vị trí camera trên xe được khai đúng tuyệt đối, bánh không trượt, sàn phẳng.
+
 **Các phép thử khác, dùng camera:**
 
 - **Đưa nhầm vật:** khai báo pallet, kệ hoặc trạm sạc nhưng trước camera là thùng đặc, tường, góc tường, hai thùng đặt cạnh nhau hay một vật khác trong ba loại đó. 960 lần thử, không lần nào nhận nhầm.
@@ -418,6 +521,7 @@ Theo từng khoảng cách, khi có đồ xung quanh và với vật khác: [tà
 - Phải thấy sàn, hoặc tự nhập độ cao và độ nghiêng của camera.
 - Vật phẳng (thùng, tủ) xác định lệch ngang nhờ mép trái và mép phải, nên đồ khác phải cách ít nhất 10 cm. Hai thùng giống nhau để sát nhau thì không phân biệt được.
 - Lúc bắt đầu, vật cần đo phải nằm trọn trong hình. Nếu nó ở ngay dưới chân camera mà phía sau có một vật giống hệt, ứng dụng sẽ đo vật phía sau. Nhìn đường viền trên ảnh để biết đang đo vật nào.
+- Camera hai ống kính (RealSense D4xx, OAK-D, ZED) luôn mù một dải ở mép trái ảnh, rộng 5 đến 12 cm tính ngay tại vật. Thùng, tủ lấn vào dải đó thì ứng dụng báo *Chưa đủ để tính góc*: dời vật vào giữa, hoặc lùi camera ra.
 - Pallet khai sai bề rộng tới 5 cm vẫn được nhận, lệch ngang sai tới 2 cm. Sai từ 10 cm thì bị từ chối.
 - Mảnh gỗ rộng 5 đến 10 cm nằm trong hốc càng **không** được phát hiện. Đừng dùng ứng dụng thay cho cảm biến an toàn.
 
@@ -425,7 +529,7 @@ Theo từng khoảng cách, khi có đồ xung quanh và với vật khác: [tà
 
 ## Tự lái vào vật: PID, ROS 2, Nav2
 
-Ngoài ứng dụng đo góc, dự án có đủ phần để robot tự tiến vào pallet, rack hoặc trạm sạc. Có hai đường:
+Cách nhanh nhất để robot tự vào vật là [bước 7](#bước-7-cho-xe-tự-vào-vật): mọi thứ làm trên màn hình. Muốn ghép vào chương trình của mình thì có thêm hai đường, không cần mở ứng dụng web:
 
 **Không dùng ROS.** Lệnh `live` đọc camera, giữ vị trí vật bằng odometry kể cả khi camera đã quá gần, và phát lệnh tốc độ `v`, `w` bằng PID hai tầng:
 

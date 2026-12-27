@@ -4,7 +4,7 @@ import { svg, number } from "./util.js";
 const rect = (cls, [x1, y1, x2, y2]) => svg("rect", { class: cls, x: x1, y: -y2, width: x2 - x1, height: y2 - y1 });
 
 // view: câu trả lời của /api/preview, gồm hình khối của vật, chỗ xe dừng (plan) và cỡ xe (robot).
-export function drawEnter(root, { boxes, dots, size_mm: [wide, deep], plan, robot }) {
+export function drawEnter(root, { boxes, dots, size_mm: [wide, deep], plan, robot, robot_ready }) {
   const cars = robot.map(([x1, y1, x2, y2]) => [x1 + plan.goal_mm, y1, x2 + plan.goal_mm, y2]);
   const long = Math.max(...cars.map((r) => r[2]), deep) - Math.min(...cars.map((r) => r[0]), 0);
   const left = Math.min(...cars.map((r) => r[0]), 0) - 0.03 * long, right = Math.max(...cars.map((r) => r[2]), deep) + 0.03 * long;
@@ -22,7 +22,7 @@ export function drawEnter(root, { boxes, dots, size_mm: [wide, deep], plan, robo
   let d = "";
   for (const [x, y, z] of dots) if (z > low && z < high) d += `M${x} ${-y}h0`;
   if (d) solid.append(svg("path", { d, "stroke-width": 3 * px }));
-  out.push(faint, ...cars.map((r) => rect(plan.problems.length ? "car bad" : "car", r)), solid);      // vật chắn vẽ đè lên xe: vướng chỗ nào thấy chỗ đó
+  out.push(faint, ...cars.map((r) => rect(robot_ready && plan.problems.length ? "car bad" : "car", r)), solid);      // vật chắn vẽ đè lên xe: vướng chỗ nào thấy chỗ đó
   // Tâm xe, mặt trước vật, và khoảng cách giữa hai chỗ đó.
   const x = plan.goal_mm, y = half + 26 * px, c = 7 * px;
   out.push(svg("path", { class: "centre", d: `M${x - c} 0H${x + c}M${x} ${-c}V${c}` }));

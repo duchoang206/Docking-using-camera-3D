@@ -28,6 +28,7 @@ ul { list-style: none; }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 .hint { color: var(--soft); font-size: 14px; }
 a { color: var(--blue); }
+main p a { display: inline-block; margin: -9px 0; padding: 9px 0; }      /* nằm giữa câu mà ngón tay vẫn bấm trúng */
 code, pre { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; font-size: 13px; }
 
 .top { display: flex; align-items: center; gap: 28px; padding: 0 var(--gap); min-height: 56px; background: var(--panel);

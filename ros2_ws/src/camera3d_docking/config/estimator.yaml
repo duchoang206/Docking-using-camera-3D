@@ -22,8 +22,9 @@ pose_estimator:
     use_expected_pose: false       # true: dùng expected_pose làm pose khởi tạo
     expected_pose: [1.2, 0.0, 0.0] # [x, y, yaw_deg] của vật trong base_frame
     roi:
-      min: [0.25, -1.5, 0.0]       # [x, y, z trên sàn]; z min cũng là ngưỡng xóa sàn, 0: theo chiều cao vật
-                                   # (0.03; vật thấp dưới 12 cm thì ít hơn)
+      min: [0.25, -1.5, 0.0]       # [x, y, z trên sàn] từ base_frame; camera nằm sau nó thì x tính từ camera.
+                                   # z min cũng là ngưỡng xóa sàn, 0: theo chiều cao vật (0.03; vật thấp dưới
+                                   # 12 cm thì ít hơn)
       max: [3.5, 1.5, 2.0]
     floor_z: 0.0                   # độ cao sàn trong base_frame (base_footprint: 0)
     floor_leveling: true           # tự sửa pitch/roll/độ cao camera theo mặt sàn (RANSAC)

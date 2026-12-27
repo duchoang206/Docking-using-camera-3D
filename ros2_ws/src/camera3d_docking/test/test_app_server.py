@@ -244,6 +244,7 @@ def test_preview_tells_where_the_robot_stops(app):
     spec = {"kind": "pallet", "params": {}, "dock": {"way": "fork", "gap": 80}}
     status, out = app("POST", "/api/preview", spec)
     assert status == 200 and out["plan"]["goal_mm"] == -380 and out["plan"]["problems"] == [] and out["size_mm"]
+    assert out["robot_ready"] is False                               # chưa khai xe: đang vẽ theo xe mẫu
     body, left, right = out["robot"]
     assert body == [-500, -350, 300, 350] and left[0] == 300 and left[2] == 1450 and left[1] == -right[3] == 110
     assert app("GET", "/api/objects/pallet-eur/view")[1]["plan"]["goal_mm"] == -350

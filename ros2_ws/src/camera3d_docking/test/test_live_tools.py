@@ -7,7 +7,7 @@ import socket
 import numpy as np
 import pytest
 
-from camera3d_docking.app import objects
+from camera3d_docking.app import dock, objects
 from camera3d_docking.cameras.virtual import SyntheticCamera, save_recording
 from camera3d_docking.core import protocol
 from camera3d_docking.core.calibration import Mount
@@ -15,6 +15,7 @@ from camera3d_docking.core.control import FsmParams, PathError
 from camera3d_docking.core.fileio import read_pcd, write_pcd
 from camera3d_docking.core.pipeline import DockFix
 from camera3d_docking.core.shapes import Box
+from camera3d_docking.core.stereo import StereoNoise
 from camera3d_docking.core.template import Template, resolve_template, template_from_boxes
 from camera3d_docking.tools import calibrate_camera, live, sim_docking
 
@@ -252,6 +253,45 @@ def test_simulated_scene_holds_the_declared_object():
     left = [sim_docking.simulate(crate.template, obj=(1.6, 0.0, 0.0), goal=(-0.8, 0.0, 0.0), timeout=4.0,
                                  boxes=boxes).log[-1][4] for boxes in (crate.boxes, None)]
     assert left[0] < 0.55 and left[1] == pytest.approx(0.8, abs=0.01)
+
+
+def test_simulated_camera_can_be_as_noisy_as_a_real_one(tpl):
+    """Hình toàn lỗ thì xe phải đứng yên: nhiễu đã chọn thật sự đi vào hình."""
+    left = [sim_docking.simulate(tpl, timeout=1.5, cam_fps=5.0, noise=noise).log[-1][4]
+            for noise in (None, StereoNoise(holes=1.0))]
+    assert left[0] < 1.4 and left[1] == pytest.approx(1.45, abs=0.001)
+
+
+@pytest.mark.parametrize("way, stop, start", [("fork", -0.35, -2.55), ("wheels", 0.85, -1.35), ("under", 0.45, -1.55),
+                                              ("front", -0.40, -1.75)])
+def test_simulator_enters_the_way_the_app_does(way, stop, start):
+    """``--way``: vật mẫu, xe mẫu, và chỗ dừng, chỗ bắt đầu lấy từ cùng ``plan`` mà ứng dụng dùng."""
+    case = sim_docking.dock_case(way, np.random.default_rng(3))
+    face = case["obj"][0]
+    assert case["goal"][0] == pytest.approx(stop, abs=0.01)
+    assert case["start"][0] - face == pytest.approx(start, abs=0.01)
+    assert 0.0 < abs(case["start"][1]) <= 0.35 and 0.0 < abs(math.degrees(case["start"][2])) <= 25.0
+    assert case["boxes"] and case["fsm_params"].lost_timeout == 3.0 and case["hold"] == dock.HOLD
+
+
+@pytest.mark.parametrize("side, turn", [(0.32, -15.0), (-0.32, 10.0)])
+def test_stopping_in_front_is_straight_even_from_the_worst_start(side, turn):
+    """Xe có trễ nên vượt quá đường tâm rồi mới quay lại: phải còn đủ đường để quay lại hết."""
+    case = sim_docking.dock_case("front", np.random.default_rng(0))
+    r = sim_docking.simulate(**{**case, "start": (case["start"][0], side, math.radians(turn))})
+    assert r.state == "DOCKED" and abs(r.lateral_mm) < 5 and abs(r.yaw_deg) < 1.2, (r.lateral_mm, r.yaw_deg)
+
+
+def test_wheels_under_the_forks_dock_as_straight_as_wheels_behind_them():
+    """Tâm xe ở trước camera 0,9 m: camera còn thấy pallet thì còn đo, không đi mò cả mét cuối theo bánh xe."""
+    case = sim_docking.dock_case("wheels", np.random.default_rng(0))
+    r = sim_docking.simulate(**{**case, "start": (case["start"][0], 0.15, math.radians(10.0)), "seed": 5})
+    assert r.state == "DOCKED" and abs(r.lateral_mm) < 2 and abs(r.yaw_deg) < 0.3, (r.lateral_mm, r.yaw_deg)
+
+
+def test_simulator_reports_a_way_in_from_the_command_line(capsys):
+    assert sim_docking.main(["--way", "front", "--runs", "1"]) == 0
+    assert "Dừng trước mặt" in (out := capsys.readouterr().out) and "Dock xong 1/1" in out
 
 
 def test_closed_loop_from_depth_image_to_docked(tpl):

@@ -14,7 +14,8 @@ Dành cho AI agent trên PC và người làm tiếp. Đọc [MEMORY.md](MEMORY.
 | 2. Chịu được nhiễu của camera RealSense D435 | [x] Xong trong mô phỏng, chờ camera thật |
 | 3. Trang **Đo kiểm** để so với thước, có lưu hình thật | [x] |
 | 4. Buổi thử với camera thật, đo góc | [ ] Ngày 28/12/2026, cần người kê vật và cầm thước |
-| 5. Khai thông số pallet, trolley, xe rồi robot tự hiểu cách vào, như RCS-2000 của Hikrobot | [ ] Đang làm, xem [phần dưới](#dock-theo-thông-số-khai-báo-như-rcs-2000) |
+| 5. Khai thông số pallet, trolley, xe rồi robot tự hiểu cách vào, như RCS-2000 của Hikrobot | [x] Phần mềm xong, đạt trong mô phỏng. [Cách làm và kết quả](#dock-theo-thông-số-khai-báo-như-rcs-2000) |
+| 6. Cho xe thật tự vào vật | [ ] Làm sau khi việc 4 đạt, theo [từng bước này](#thử-trên-xe-thật) |
 
 ---
 
@@ -81,6 +82,7 @@ python -m camera3d_docking.tools.benchmark --do-kiem đường/dẫn/do-goc-lech
 | Góc đúng số nhưng ngược dấu | Nhập nhầm trái, phải | Trái, phải tính theo hướng camera nhìn |
 | Góc nhỏ đúng, góc lớn sai dần | Bề rộng khai sai, hoặc thước đo không vuông góc với vạch | Đo lại bề rộng; đo hai góc theo phương vuông góc với vạch |
 | Dao động trên 0,3° | Quá xa, thiếu sáng, bề mặt bóng hoặc đen | Đưa lại 1 đến 1,3 m; bật đèn; dán băng giấy lên mặt trước |
+| Báo *Chưa đủ để tính góc* dù vật còn trong hình | Mép trái vật lấn vào dải mù ở mép trái ảnh, camera hai ống kính nào cũng có | Dời vật vào giữa hình, hoặc lùi camera ra |
 | Hay báo chưa thấy, chưa khớp | Kích thước khai khác vật thật; vật khác ở gần | Đo lại chân, bề cao; để trống 10 cm. Vẫn không được thì tải `.zip` và chạy `benchmark --do-kiem` để xem lý do từng khung |
 | Nhận nhầm vật khác | Lỗi nặng, phải sửa trước khi cho xe chạy | Ghi lại hình đó, viết bài kiểm thử tái hiện rồi mới sửa |
 
@@ -101,15 +103,60 @@ Chủ dự án muốn: khai thông số của pallet, trolley và của xe, gán
 
 RCS của Hikrobot cho khai những gì: [vật](https://wiki-lmr.rms.hikrobotics.com/AMR/LMR/Technical-Support/Implementation-Plan/RCSWEB/Carrier) (cỡ ngoài, bề rộng và bề dài chân, chiều cao, kiểu pallet, độ cao càng, mã 1 đến 2 ký tự), và [xe với càng](https://wiki-fmr.rms.hikrobotics.com/FMR/Technical-Support/Implementation-Plan/web/F4-Carrier) (cỡ xe, khoảng từ tâm xe tới lưng càng và tới mũi, độ cao càng thấp nhất và cao nhất, khoảng từ mũi càng tới pallet).
 
-Đang làm:
+Đã xong. Cách dùng: [README, bước 7](README.md#bước-7-cho-xe-tự-vào-vật). Gói dữ liệu: [MEMORY.md, mục 11](MEMORY.md#11-giao-tiếp-với-robot-và-chương-trình-khác).
 
-- [ ] Mỗi vật có mã và cách vào: **xỏ càng**, **chui gầm**, hoặc **dừng trước mặt**.
-- [ ] Phần khai báo xe: dài, rộng, cao, tâm xe tới mũi, cỡ càng, tốc độ.
-- [ ] Từ hai phần trên tự tính ra điểm dừng, điểm chuẩn bị, chỗ phải thẳng hàng, và báo trước nếu càng không lọt hốc hoặc xe không lọt gầm.
-- [ ] Robot gọi `POST /api/dock {"code": "P1"}`; ứng dụng gửi tốc độ `v`, `w` cho tới khi vào đúng chỗ.
-- [ ] Thử vòng kín bằng mô phỏng cho cả ba cách vào.
+- [x] Mỗi vật có mã và cách vào: **xỏ càng**, **chui gầm**, hoặc **dừng trước mặt**.
+- [x] Phần khai báo xe: dài, rộng, cao, tâm xe tới mũi, cỡ càng, tốc độ, vào bằng đầu hay đuôi.
+- [x] Từ hai phần trên tự tính ra điểm dừng, chỗ bắt đầu, chỗ phải thẳng hàng, độ cao càng, và báo trước nếu càng không lọt hốc hoặc xe không lọt gầm.
+- [x] Robot gọi `POST /api/dock {"code": "P1"}`, hoặc gọi qua UDP, cổng nối tiếp; ứng dụng gửi tốc độ `v`, `w` cho tới khi vào đúng chỗ.
+- [x] Thử vòng kín bằng mô phỏng cho cả ba cách vào.
 
-Không làm trong đợt này: bản đồ, điều phối nhiều xe, giao tiếp với máy chủ RCS thật.
+**Kết quả trong mô phỏng** (28/12/2026; xe có trễ, bánh đo sai 1%, odometry trôi; bắt đầu lệch tới 35 cm, 25°):
+
+- Nhiễu nhẹ: 78/80 lượt tới đích. Nhiễu giống D435: 40/40. Hai lượt kia bị từ chối vì lúc bắt đầu vật nằm ngoài hình, xe đứng yên và báo lý do.
+- Lúc dừng: lệch ngang tối đa 3,3 mm, góc tối đa 1°, theo hướng đi thường còn hụt chừng 1 cm.
+- Bảng đầy đủ: [README, Độ chính xác](README.md#độ-chính-xác). Chạy lại, trong `ros2_ws/src/camera3d_docking`:
+
+```bash
+python -m camera3d_docking.tools.sim_docking --way fork --runs 10 --d435 typical
+```
+
+### Chạy thử không cần xe
+
+Chừng 5 phút, chỉ cần máy tính. Nên làm trước khi nối xe thật để biết mọi thứ chạy đúng.
+
+- [ ] Mở ứng dụng, bấm **Chạy thử với camera ảo**.
+- [ ] **Cài đặt → Xe**: bấm mẫu gần giống xe của mình, sửa số cho đúng.
+- [ ] Trang **Vật**: mở pallet hoặc xe đẩy, nhìn hình *Xe dừng ở đây*. Báo không lọt thì xem lại số đo.
+- [ ] Trang **Đo**: kéo ba thanh trượt đặt chỗ xuất phát, bấm **Cho xe vào**. Phải ra *Đã vào đúng chỗ*.
+
+### Thử trên xe thật
+
+Chỉ làm khi buổi đo kiểm bằng thước đã đạt. Cần người đứng cạnh nút dừng khẩn suốt buổi.
+
+- [ ] Đo xe bằng thước rồi nhập ở **Cài đặt → Xe**. Tâm xe là điểm giữa hai bánh cố định; bánh nằm dưới càng thì *Tâm xe tới mép phía vào* là số âm.
+- [ ] **Cài đặt → Vị trí lắp trên xe**: nhập *Nằm trước tâm xe* và *Nằm bên trái tâm xe*, đều nhìn về phía xe vào vật; ở phía ngược lại thì số âm. Sai số ở đây thành sai số lúc dừng.
+- [ ] Đặt xe thẳng trước vật, bấm **Đặt mốc 0**.
+- [ ] Cho robot gửi odometry (chạy bằng Docker thì khởi động với `BIND=0.0.0.0` và `ODOM_PORT=5006`, cách gõ ở [README, bước 7](README.md#bước-7-cho-xe-tự-vào-vật)). Đẩy xe tới 1 m thì quãng đi được phải tăng 1 m; quay sang trái 90° thì `yaw` phải tăng 1,57.
+- [ ] Đánh dấu *Các số dưới đây đúng với xe thật*.
+- [ ] Kê bánh lái khỏi sàn, gọi mã vật: bánh phải quay theo chiều vào vật. Rút dây mạng, hoặc bấm **Dừng xe**: bánh phải dừng trong 0,5 giây.
+- [ ] Đặt *Chạy vào nhanh nhất* 50 mm/s, dùng vật rỗng, chỗ trống. Vào thử 5 lần, đo bằng thước chỗ xe dừng.
+- [ ] Tăng dần tốc độ, rồi vào 20 lần từ nhiều chỗ khác nhau. Đạt khi 19/20 lần dừng lệch ngang ≤ 2 cm, góc ≤ 1,5°.
+
+| Vật, cách vào | Tốc độ | Bắt đầu lệch (ngang, góc) | Dừng lệch (ngang, dọc, góc) | Số lần đạt | Ghi chú |
+|---|---|---|---|---|---|
+
+Xe dừng lệch thì xem gì:
+
+| Thấy | Vì sao | Làm gì |
+|---|---|---|
+| Lần nào cũng dừng thừa hoặc hụt cùng một đoạn | *Nằm trước tâm xe* của camera, hoặc *Tâm xe tới mép phía vào*, đo sai | Đo lại hai số đó |
+| Lần nào cũng lệch cùng một bên | Mốc 0 đặt lúc xe chưa thẳng, hoặc *Nằm bên trái tâm xe* sai | Đặt lại mốc 0, đo lại |
+| Càng vào sâu càng lệch | Odometry trôi: bánh trượt, đường kính bánh khai sai | Hiệu chuẩn odometry; bắt đầu gần hơn; giảm tốc độ |
+| Lượn qua lại rồi mới thẳng | Xe trễ nhiều, hoặc không chạy đúng `v`, `w` được gửi | Giảm tốc độ; so tốc độ thật của xe với `v`, `w` |
+| Lùi ra vào lại nhiều lần | Chưa kịp thẳng khi mũi xe tới gần vật | Cho bắt đầu xa hơn: ô *Bắt đầu vào khi còn cách* trong *Chi tiết cách vào*, ở trang **Vật** |
+
+Không làm trong đợt này: bản đồ, điều phối nhiều xe, giao tiếp với máy chủ RCS thật, điều khiển càng (robot tự nâng theo `lift_mm`), tránh vật cản.
 
 ---
 

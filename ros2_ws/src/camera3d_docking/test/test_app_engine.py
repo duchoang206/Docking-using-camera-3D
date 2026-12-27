@@ -365,6 +365,25 @@ def test_check_measures_from_the_camera_wherever_it_sits_on_the_robot(tmp_path):
     assert e.check({"ahead": 1200}, frames=5)["ahead"]["error"] == pytest.approx(0, abs=6)
 
 
+def test_state_tells_from_where_the_distance_is_measured(tmp_path):
+    """Đã khai camera nằm trước tâm xe thì khoảng cách tính từ tâm xe; màn hình phải ghi đúng như vậy."""
+    e = engine(tmp_path, {"angle": 0, "lateral": 0, "distance": 1500})
+    run(e, 2)
+    assert e.state()["mount"]["x_mm"] == 0 and e.state()["pose"]["distance_mm"] == pytest.approx(1500, abs=8)
+    e.update("mount", {"x": 250})
+    run(e, 2)
+    assert e.state()["mount"]["x_mm"] == 250 and e.state()["pose"]["distance_mm"] == pytest.approx(1750, abs=8)
+
+
+def test_camera_far_behind_the_robot_centre_still_measures(tmp_path):
+    """Xe nâng bánh dưới càng: camera ở lưng càng, sau tâm xe 0,9 m, nên vật cách camera 0,9 m nằm ngay tại tâm xe."""
+    e = engine(tmp_path, {"angle": 5, "lateral": 0, "distance": 900})
+    e.update("mount", {"x": -900})
+    s = run(e, 3)
+    assert s["status"] == "OK", s["title"]
+    assert s["pose"]["distance_mm"] == pytest.approx(0, abs=8) and s["pose"]["angle_deg"] == pytest.approx(5, abs=0.5)
+
+
 def test_check_tells_how_far_it_has_got(tmp_path):
     seen = []
     e = engine(tmp_path, FACING)
