@@ -36,12 +36,12 @@ from ..core.template import Template, resolve_template
 from .conversions import (T_to_pose, lidar_frame, pointcloud2_to_xyz, start_tf_listener, stop_tf_listener,
                           transform_to_T, xyz_to_pointcloud2)
 
-# Số 0 ở cloud_stride, z của roi.min, voxel_size, search.grid_res, icp.max_corr_dists và quality.max_sigma_yaw_deg
+# Số 0 ở z của roi.min, voxel_size, search.grid_res, icp.max_corr_dists và quality.max_sigma_yaw_deg
 # nghĩa là tự chọn theo cỡ vật (``EstimatorParams.for_object``).
 DEFAULTS = {
     "base_frame": "base_link", "fixed_frame": "odom", "template_path": "euro_pallet.npz",
     "sensor": "camera", "lidar.scans": 10, "lidar.noise": 0.0, "lidar.min_range": 0.0,
-    "cloud_stride": 0, "max_rate_hz": 10.0, "publish_rate_hz": 10.0, "hold_timeout": 2.0,
+    "cloud_stride": 1, "max_rate_hz": 10.0, "publish_rate_hz": 10.0, "hold_timeout": 2.0,
     "blind_zone_distance": 0.6, "start_enabled": True, "use_expected_pose": False,
     "expected_pose": [1.2, 0.0, 0.0],
     "roi.min": [0.25, -1.5, 0.0], "roi.max": [3.5, 1.5, 2.0], "floor_z": 0.0,
@@ -131,8 +131,7 @@ class PoseEstimatorNode(Node):
         dists = tuple(P["icp.max_corr_dists"])
         return replace(
             p, roi_min=(x, y, z or p.roi_min[2]), roi_max=tuple(P["roi.max"]), floor_z=P["floor_z"],
-            floor_leveling=P["floor_leveling"], stride=P["cloud_stride"] or p.stride,
-            voxel_size=P["voxel_size"] or p.voxel_size,
+            floor_leveling=P["floor_leveling"], voxel_size=P["voxel_size"] or p.voxel_size,
             min_points_per_voxel=P["min_points_per_voxel"], nn_grid=P["nn_grid"],
             search=replace(p.search, grid_res=P["search.grid_res"] or p.search.grid_res,
                            yaw_range_deg=P["search.yaw_range_deg"], yaw_step_deg=P["search.yaw_step_deg"],
@@ -242,7 +241,7 @@ class PoseEstimatorNode(Node):
                 self.get_logger().warn("Không biết giờ đo từng điểm (driver không ghi, hoặc thiếu TF giữa vòng quét) nên "
                                        "không khử méo được: đi chậm hoặc đứng lại khi đo", once=True)
         else:
-            P = transform_points(T_bc, pointcloud2_to_xyz(msg, self.estimator.params.stride))
+            P = transform_points(T_bc, pointcloud2_to_xyz(msg, self.P["cloud_stride"]))
             eye, view = T_bc[:3, 3], None
         # Cảm biến gắn xa phía trước base_link có thể mù trước khi tới blind_zone_distance.
         self.blind = self.kf.initialized and not self.estimator.front_in_view(P, eye, prior)

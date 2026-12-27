@@ -52,7 +52,6 @@ def simulate(template, law: str = "pid", scene: str = "clean", obj=(1.8, 0.0, 0.
     from camera3d_docking.core.lidar import LidarPipeline
     from camera3d_docking.core.pid import PidController
     from camera3d_docking.core.pipeline import DockingPipeline, OdomBuffer
-    from camera3d_docking.core.shapes import PinholeCamera
 
     rng = np.random.default_rng(seed)
     if lidar:
@@ -60,9 +59,7 @@ def simulate(template, law: str = "pid", scene: str = "clean", obj=(1.8, 0.0, 0.
         pipe = LidarPipeline(template, cam.model, replace(cam.mount, yaw_deg=cam_yaw_error_deg), goal=goal)
         cam_fps, truth = 10.0, OdomBuffer()
     else:
-        # 212x120 = ảnh 424x240 lấy mỗi điểm thứ hai, đúng lượng dữ liệu của ``cloud_stride: 2``.
-        cam = SyntheticCamera(obj[0], obj[1], math.degrees(obj[2]), scene=scene, seed=seed,
-                              camera=PinholeCamera.from_hfov(212, 120, 87.0), mount=cam_mount)
+        cam = SyntheticCamera(obj[0], obj[1], math.degrees(obj[2]), scene=scene, seed=seed, mount=cam_mount)
         pipe = DockingPipeline(template, Mount(cam.cam_x, 0.0, cam.cam_h, 0.0, math.degrees(cam.cam_pitch),
                                                cam_yaw_error_deg), goal)
     fsm = DockingFSM(params=fsm_params or FsmParams(),

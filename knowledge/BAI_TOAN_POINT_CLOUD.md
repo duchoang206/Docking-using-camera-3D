@@ -158,7 +158,7 @@ Giải bằng hai bước, thô rồi tinh:
 
 **b) Khớp tinh bằng ICP điểm tới mặt phẳng.** Từ vài chỗ tốt nhất ở bước a, lặp lại: tìm điểm gần nhất trên mẫu cho mỗi điểm đo, rồi xê dịch mẫu cho tổng khoảng cách nhỏ nhất. Chỉ cho xê dịch x, y, z và góc xoay, vì vật đứng trên sàn. Sai số còn vài milimét.
 
-Khung sau chỉ cần bước b, bắt đầu từ vị trí của khung trước, nên nhanh hơn nhiều: khoảng 20 đến 40 ms mỗi khung trên laptop i5-11400H.
+Khung sau chỉ cần bước b, bắt đầu từ vị trí của khung trước, nên nhanh hơn nhiều: khoảng 20 đến 45 ms mỗi khung trên laptop i5-11400H.
 
 **Vật mặt phẳng** (thùng, tủ) nhìn thẳng có một khó khăn riêng: xê dịch mẫu sang ngang thì mặt phẳng vẫn khớp, ICP không biết đâu là giữa. Chương trình tìm **hai mép trái và phải** của mặt trước rồi đặt mẫu vào chính giữa. Camera stereo làm mép vật dày thêm vài điểm ảnh, nhưng dày đều hai bên nên lấy điểm giữa thì triệt tiêu được.
 
@@ -288,8 +288,9 @@ Mã nguồn có sẵn hai luật. Bảng đo trong mô phỏng: pallet chở hà
 | | PID hai tầng (`controller: pid`) | Park–Kuipers (`controller: smooth`, giống Nav2) |
 |---|---|---|
 | Vào đúng chỗ | 10/10 | 10/10 |
-| Lệch khi còn cách đích 0,5 m | ≤ 2,0 mm, ≤ 0,3° | ≤ 40 mm, ≤ 14° |
-| Lệch lúc dừng | ≤ 0,5 mm, ≤ 0,3° | ≤ 0,5 mm, ≤ 0,2° |
+| Lệch khi còn cách đích 0,5 m | ≤ 1,8 mm, ≤ 0,31° | ≤ 40 mm, ≤ 14° |
+| Lệch lúc dừng: ngang, góc | ≤ 0,6 mm, ≤ 0,23° | ≤ 0,5 mm, ≤ 0,17° |
+| Theo hướng đi, dừng hụt (mặc định dừng khi còn 1 cm) | 7 đến 16 mm | 7 đến 16 mm |
 | Thời gian | khoảng 14 giây | khoảng 12 giây |
 
 Cả hai đều dừng đúng chỗ. Nhưng **xe nâng phải thẳng trước khi càng vào hốc**, nên dùng PID. Park–Kuipers hợp với trạm sạc, nơi chỉ cần đúng ở điểm cuối.
@@ -334,6 +335,7 @@ Nguyên nhân tìm được và cách sửa:
 | Bật lên lúc xe nằm trong lòng xe đẩy thì báo xe đẩy còn ở phía trước 85 cm | Chân trước đã ở sau lưng camera, hai chân sau khớp vào mẫu rất đẹp | Dời thử vật đi một hàng chân: không điểm nào, tia nào phản đối thì từ chối. Thử 180 lần: trước sai 59, nay 0 |
 | Pallet ở ngay dưới camera bị báo xa hơn thật 25 đến 45 cm | Mép dưới khung hình cắt ngang mặt trên pallet, chỗ bị cắt trông y như mép trước | Ngay trước mép trước phải còn trong hình, không thì từ chối |
 | Lệnh `live` và node ROS 2 từ chối gần hết các thùng 15 đến 30 cm, còn tủ cao 120 cm thì nhận là thùng cao 40 cm | Dùng nguyên ô lưới, ngưỡng của pallet và chỉ lấy một phần tư số điểm. Ứng dụng không bị vì đã chọn theo cỡ vật | Lõi tự chọn theo cỡ vật khi không được truyền tham số |
+| Pallet chở hàng kẹp giữa hai chồng hàng: 7 trong 160 chỗ đứng, lệnh `live` và node ROS 2 gần như không khung nào nhận ra | Chỉ lấy một phần tư số điểm nên chồng hàng kề bên được điểm cao hơn pallet thật, chiếm hết các chỗ được xét | Lấy hết điểm của camera, như ứng dụng |
 | Đang bám thùng ở sát thì nhảy sang thùng y hệt ở phía sau | Hai mép thùng đang bám đã ra khỏi hình nên chỗ đúng bị loại vì chưa đủ để tính lệch ngang | Vật đang bám còn khớp thì giữ, đợi khung sau, không tìm lại |
 
 ---

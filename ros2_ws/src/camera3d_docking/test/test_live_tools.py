@@ -63,21 +63,37 @@ def test_live_sends_coordinates_over_udp_and_records(tmp_path, capsys):
     assert "lệch ngang" in capsys.readouterr().out
 
 
+def measured(camera, template, tmp_path, capsys):
+    """[(x, y, góc)] mà `live` đo được trong 3 khung ghi từ camera ảo."""
+    record = tmp_path / "ghi.npz"
+    save_recording(record, [camera.read() for _ in range(3)])
+    assert live.main(["--camera", "replay", "--file", str(record), "--template", str(template)]) == 0
+    out = capsys.readouterr().out
+    return [tuple(map(float, m)) for m in re.findall(r" OK .* x=(\S+) y=(\S+) yaw= *(\S+)°", out)]
+
+
 @pytest.mark.parametrize("distance", [1.5, 2.3])
 def test_live_measures_a_small_box(distance, tmp_path, capsys):
     """Thùng 20 cm: ở 1.5 m từng bị từ chối vì dùng tham số của pallet, ở 2.3 m vì chỉ lấy một phần tư số điểm."""
     boxes = [Box((0.1, 0.0, 0.1), (0.2, 0.2, 0.2))]
-    template, record = tmp_path / "thung.npz", tmp_path / "ghi.npz"
+    template = tmp_path / "thung.npz"
     template_from_boxes(boxes, "thùng").save(template)
-    camera = SyntheticCamera(distance, 0.05, 8.0, boxes=boxes)
-    save_recording(record, [camera.read() for _ in range(3)])
-    assert live.main(["--camera", "replay", "--file", str(record), "--template", str(template)]) == 0
-    out = capsys.readouterr().out
-    fixes = re.findall(r" OK .* x=(\S+) y=(\S+) yaw= *(\S+)°", out)
-    assert len(fixes) == 3, out
+    fixes = measured(SyntheticCamera(distance, 0.05, 8.0, boxes=boxes), template, tmp_path, capsys)
+    assert len(fixes) == 3
     for x, y, yaw in fixes:
-        assert (float(x), float(y)) == pytest.approx((distance, 0.05), abs=0.008)
-        assert float(yaw) == pytest.approx(8.0, abs=2.5)           # vật rộng 20 cm: hai mép lệch chưa tới 5 mm
+        assert (x, y) == pytest.approx((distance, 0.05), abs=0.008)
+        assert yaw == pytest.approx(8.0, abs=2.5)                  # vật rộng 20 cm: hai mép lệch chưa tới 5 mm
+
+
+@pytest.mark.parametrize("x, y, yaw", [(2.01, 0.21, 6.0), (1.72, -0.15, -7.0)])
+def test_live_finds_a_pallet_between_two_stacks(x, y, yaw, tmp_path, capsys):
+    """Chỉ lấy một phần tư số điểm thì hai chồng hàng kề bên được điểm cao hơn pallet thật: đứng ở đây từng không khung
+    nào nhận ra pallet."""
+    fixes = measured(SyntheticCamera(x, y, yaw, scene="row_load", seed=1), "euro_pallet.npz", tmp_path, capsys)
+    assert len(fixes) == 3
+    for fix in fixes:
+        assert fix[:2] == pytest.approx((x, y), abs=0.015)
+        assert fix[2] == pytest.approx(yaw, abs=1.0)
 
 
 def test_live_docks_a_robot_over_udp(tmp_path, monkeypatch):

@@ -12,8 +12,8 @@ pose_estimator:
       scans: 10                    # gộp N vòng quét gần nhất (đặt theo fixed_frame): nhiều thì dày và ít nhiễu hơn
       noise: 0.0                   # nhiễu cự ly mỗi điểm (m, độ lệch chuẩn); 0: theo loại lidar (0.010-0.015)
       min_range: 0.0               # không đo được gần hơn N m; 0: theo loại lidar (0.1-0.4)
-    cloud_stride: 0                # lấy mẫu thưa cloud organized của camera (2 -> 1/4 số điểm); lidar: luôn lấy hết
-                                   # 0: theo cỡ vật (2; vật dưới 40 cm thì 1, lấy hết)
+    cloud_stride: 1                # 1: lấy hết điểm của camera. 2: còn 1/4 số điểm, nhẹ máy hơn nhưng pallet kẹp giữa
+                                   # hai chồng hàng có chỗ đứng không nhận ra. Lidar: luôn lấy hết
     max_rate_hz: 10.0              # xử lý tối đa N khung/giây (máy yếu: 5)
     publish_rate_hz: 10.0          # tần số phát pose giữ (hold) khi mất dấu / vùng mù
     hold_timeout: 2.0              # giữ pose tối đa N giây sau phép đo cuối (ngoài vùng mù)

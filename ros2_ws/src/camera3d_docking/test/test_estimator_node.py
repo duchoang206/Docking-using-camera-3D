@@ -157,7 +157,7 @@ def test_node_does_not_take_a_tall_cabinet_for_the_declared_box(tmp_path):
 def test_numbers_in_the_config_win_over_the_object_size(tmp_path):
     """Số 0: theo cỡ vật. Số khác 0: dùng đúng số đó, kể cả khi là số vẫn dùng cho pallet."""
     path, scene = box_scene(tmp_path, (0.2, 0.3, 0.15), (0.2, 0.3, 0.15))
-    given = {"cloud_stride": 3, "voxel_size": 0.02, "roi.min": [0.4, -1.0, 0.03], "search.grid_res": 0.03,
+    given = {"voxel_size": 0.02, "roi.min": [0.4, -1.0, 0.03], "search.grid_res": 0.03,
              "icp.max_corr_dists": [0.15, 0.03], "quality.max_sigma_yaw_deg": 1.5}
     auto = EstimatorParams.for_object(tp.Template.load(path))
     for config in ({}, given):
@@ -165,7 +165,6 @@ def test_numbers_in_the_config_win_over_the_object_size(tmp_path):
         p = h.node.estimator.params
         h.close()
         want = {k: tuple(v) if isinstance(v, list) else v for k, v in config.items()}
-        assert p.stride == want.get("cloud_stride", auto.stride)
         assert p.voxel_size == want.get("voxel_size", auto.voxel_size)
         assert p.roi_min == want.get("roi.min", auto.roi_min)
         assert p.search.grid_res == want.get("search.grid_res", auto.search.grid_res)

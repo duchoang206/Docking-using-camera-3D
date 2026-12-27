@@ -371,7 +371,7 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
 </figure>
 <p>Ba đặc điểm của dữ liệu cần nhớ khi đọc code:</p>
 <ul>
-  <li><strong>Organized cloud</strong>: điểm xếp theo lưới hàng × cột giống ảnh. Nhờ vậy node lấy mẫu thưa rất rẻ (<code>cloud_stride: 2</code> giữ 1/4 số điểm) trước khi làm gì khác.</li>
+  <li><strong>Organized cloud</strong>: điểm xếp theo lưới hàng × cột giống ảnh. Nhờ vậy khi CPU yếu, node lấy mẫu thưa rất rẻ (<code>cloud_stride: 2</code> giữ 1/4 số điểm) trước khi làm gì khác.</li>
   <li><strong>NaN</strong>: pixel không đo được vẫn có mặt trong message. Chương trình bỏ chúng ngay khi chuyển sang numpy.</li>
   <li><strong>Nhiễu tăng theo bình phương khoảng cách</strong> với camera stereo (σ ≈ 1 mm + 2 mm·z² trong mô phỏng). Vì vậy pose được tinh chỉnh liên tục khi robot tiến lại gần.</li>
 </ul>
@@ -458,7 +458,7 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
     <defs><marker id="ah4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
     <rect x="20" y="40" width="168" height="62" rx="8" class="box-c"/>
     <text x="104" y="66" text-anchor="middle" class="b">PointCloud2 → numpy</text>
-    <text x="104" y="86" text-anchor="middle" class="s">stride 2 · bỏ NaN</text>
+    <text x="104" y="86" text-anchor="middle" class="s">bỏ NaN</text>
     <rect x="208" y="40" width="168" height="62" rx="8" class="box"/>
     <text x="292" y="66" text-anchor="middle" class="b">Sang base_link</text>
     <text x="292" y="86" text-anchor="middle" class="s">TF tại stamp của cloud</text>
@@ -532,7 +532,7 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
     <img class="th-light" src="img/f03-roi-voxel-light.webp" width="1250" height="526" alt="Nhìn từ trên: 24.441 điểm ban đầu, còn 3.288 điểm sau khi cắt ROI và bỏ sàn, còn 1.948 điểm sau khi gộp voxel 2 cm." loading="lazy" decoding="async">
     <img class="th-dark" src="img/f03-roi-voxel-dark.webp" width="1250" height="526" alt="" aria-hidden="true" loading="lazy" decoding="async">
   </button>
-  <figcaption>Nhìn từ trên xuống, robot ở dưới cùng nhìn lên. <b>A</b>: 24.441 điểm sau stride 2. <b>B</b>: cắt ROI và bỏ sàn còn 3.288 điểm; bức tường ở 3,85 m nằm ngoài ROI. <b>C</b>: voxel 2 cm còn 1.948 điểm, ít hơn 12 lần so với ban đầu. Đây là lý do chương trình chạy được trên CPU yếu.</figcaption>
+  <figcaption>Nhìn từ trên xuống, robot ở dưới cùng nhìn lên. <b>A</b>: 24.441 điểm, lấy thưa với <code>cloud_stride: 2</code>. <b>B</b>: cắt ROI và bỏ sàn còn 3.288 điểm; bức tường ở 3,85 m nằm ngoài ROI. <b>C</b>: voxel 2 cm còn 1.948 điểm, ít hơn 12 lần so với ban đầu. Đây là lý do chương trình chạy được trên CPU yếu.</figcaption>
 </figure>
 
 <h3 id="k-template"><span class="num">1.6</span>Template của vật</h3>
@@ -1068,9 +1068,9 @@ data: 'DOCKED: Đã dock (còn 0.9 cm)'</pre></div>
   <thead><tr><th>Tham số (file)</th><th>Mặc định</th><th>Khi nào chỉnh</th></tr></thead>
   <tbody>
     <tr><td><code>template_path</code> (estimator)</td><td><code>euro_pallet.npz</code></td><td>Đổi loại vật; tên file trong <code>templates/</code> hoặc đường dẫn tuyệt đối.</td></tr>
-    <tr><td><code>roi.min</code>, <code>roi.max</code> (estimator)</td><td>[0.25, −1.5, 0.03] → [3.5, 1.5, 2.0]</td><td>Thu hẹp khi có vật giống nhau đứng cạnh (<code>AMBIGUOUS</code>), hoặc để giảm CPU.</td></tr>
+    <tr><td><code>roi.min</code>, <code>roi.max</code> (estimator)</td><td>[0.25, −1.5, 0] → [3.5, 1.5, 2.0]; z = 0 là tự chọn, 0.03 với pallet</td><td>Thu hẹp khi có vật giống nhau đứng cạnh (<code>AMBIGUOUS</code>), hoặc để giảm CPU.</td></tr>
     <tr><td><code>use_expected_pose</code>, <code>expected_pose</code></td><td><code>false</code>, [1.2, 0, 0]</td><td>Bật khi biết trước vật nằm đâu so với robot (ví dụ đã đứng ở staging): khởi tạo nhanh, ít nhầm.</td></tr>
-    <tr><td><code>cloud_stride</code>, <code>voxel_size</code></td><td>2; 0.02 m</td><td>Tăng lên 3; 0.025 khi CPU yếu (B10).</td></tr>
+    <tr><td><code>max_rate_hz</code>, <code>cloud_stride</code></td><td>10 Hz; 1 (lấy hết điểm)</td><td>CPU yếu thì giảm còn 5 Hz trước, rồi mới tới <code>cloud_stride: 2</code> vì dễ không thấy vật hơn (B10).</td></tr>
     <tr><td><code>min_points_per_voxel</code></td><td>1</td><td>Đặt 2–3 để lọc “flying pixels” của camera stereo.</td></tr>
     <tr><td><code>dock_offset_x</code> (controller)</td><td>−0.35 m</td><td>Vị trí dừng của <code>base_link</code> so với mặt vật: −(khoảng base_link tới mũi xe + khe hở). Dương nếu càng nâng đi vào pallet.</td></tr>
     <tr><td><code>backward</code> (controller)</td><td><code>false</code></td><td><code>true</code> khi lùi vào (xe nâng có càng và camera phía sau).</td></tr>

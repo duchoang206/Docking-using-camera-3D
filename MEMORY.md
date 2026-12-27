@@ -52,6 +52,8 @@ Cách làm hợp với chủ dự án:
 
 Mốc để so khi chạy thật: hãng Hikrobot công bố xe nâng F4-1000-C định vị ±10 mm, ±1°, có nhận dạng pallet ([tài liệu](https://a.storyblok.com/f/306385/x/933e1d91d8/applikation_transportroboter_mr-f4-1000-c_hikrobots.pdf)). Không tìm thấy tài liệu công khai nào ghi RCS cho khai những thông số pallet nào.
 
+Bên mình, mô phỏng 36 lần tự lái vào pallet chở hàng kẹp giữa hai chồng hàng, camera còn lắp lệch ngẫu nhiên tới 0,5°: 36/36 tới đích, lệch ngang tối đa 1,3 mm, góc tối đa 0,44°. Theo hướng đi thì dừng hụt 6 đến 16 mm, vì mặc định xe dừng khi còn 1 cm (`fsm.goal_tol_x`, `FsmParams.goal_tol_x`). Thử 3 mm: từ quá đích 1 mm tới hụt 9 mm, vẫn 36/36. Chưa đổi mặc định, chờ chủ dự án quyết.
+
 Chưa biết, tới lúc cần mới hỏi: đời máy RealSense, loại lidar, loại xe (hai bánh vi sai hay xe nâng), xe có odometry không, xe nhận lệnh qua ROS, UDP hay cổng nối tiếp.
 
 ---
@@ -72,7 +74,7 @@ Lịch sử: 17/11/2026 là bản gốc chỉ có ROS 2 và Gazebo. 23 đến 24
 
 | Phần | Cách kiểm chứng | Kết quả |
 |---|---|---|
-| Bộ kiểm thử trên Windows, cài đúng như README | `python -m pytest -n 6 test`, 27/12/2026 | 486 đạt, 0 hỏng, 8 bỏ qua (cần ROS, Linux hoặc numpy của apt), 4 phút rưỡi |
+| Bộ kiểm thử trên Windows, cài đúng như README | `python -m pytest -n 6 test`, 27/12/2026 | 488 đạt, 0 hỏng, 8 bỏ qua (cần ROS, Linux hoặc numpy của apt), 4 phút rưỡi |
 | Bộ kiểm thử trên Linux, trong Docker, không có ROS | 24/12/2026 | 485 đạt, 0 hỏng |
 | Node ROS 2 | Chạy với `rclpy` giả viết tạm (không có trong repo), 27/12/2026 | 30 đạt. Không thay được lần chạy với ROS thật |
 | Giao diện web | Trình duyệt thật bấm tự động 41 bước qua mọi màn hình, chạy thẳng trên Windows và trong Docker trên Linux | 41/41 |
@@ -274,7 +276,7 @@ Nhầm dấu là lỗi dễ gặp nhất khi nối với robot.
 7. **Giữ vị trí:** Kalman trong hệ cố định `odom`. Khung sau khớp tinh ngay từ vị trí cũ, bỏ bước 4.
 8. **Đổi ra tọa độ:** `goal`, `staging` và ba sai số cho PID.
 
-Các số ở bước 3, 4, 5 là cho vật từ 40 cm trở lên. Vật nhỏ hơn thì `EstimatorParams.for_object` lấy hết điểm của camera và co các ô lưới, khoảng dò lại theo cỡ vật. `DockPoseEstimator`, `DockingPipeline`, `live` và node ROS 2 đều tự làm việc này.
+Các số ở bước 3, 4, 5 là cho vật từ 40 cm trở lên. Vật nhỏ hơn thì `EstimatorParams.for_object` co các ô lưới, khoảng dò lại theo cỡ vật. `DockPoseEstimator`, `DockingPipeline`, `live` và node ROS 2 đều tự làm việc này.
 
 Quá gần thì mặt trước ra khỏi hình: chương trình ngừng tìm, giữ vị trí cũ và đi tiếp bằng odometry (trạng thái `BLIND_HOLD`). Không có odometry thì phải dừng ở khoảng 0,3 đến 0,5 m.
 
@@ -435,7 +437,7 @@ Máy trạng thái: `IDLE → WAIT_DETECTION → APPROACH → BLIND → DOCKED`.
 | Tham số | Mặc định | Khi nào đổi |
 |---|---|---|
 | `estimator.yaml`: `roi.min`, `roi.max` | `[0.25, -1.5, 0]`, `[3.5, 1.5, 2.0]` | Vật ngoài vùng này, hoặc có hai vật giống nhau |
-| `max_rate_hz`, `cloud_stride`, `voxel_size` | 10; 0; 0 | Máy yếu: 5; 3; 0,025 |
+| `max_rate_hz`, `cloud_stride` | 10; 1 (lấy hết điểm) | Máy yếu: giảm còn 5 trước. `cloud_stride: 2` nhanh hơn khoảng 40% nhưng dễ không thấy vật |
 | `hold_timeout`, `blind_zone_distance` | 2,0 s; 0,6 m | Giữ vị trí bao lâu, từ đâu thì ngừng đo |
 | `lidar.scans` | 10 | Máy yếu: 5 |
 | `controller.yaml`: `controller` | `smooth` | **Xe nâng: `pid`**, vì càng phải thẳng trước khi vào hốc |
@@ -443,9 +445,10 @@ Máy trạng thái: `IDLE → WAIT_DETECTION → APPROACH → BLIND → DOCKED`.
 | `backward` | `false` | Xe lùi vào vật, cảm biến nhìn ra sau |
 | `pid.kp_dist`, `kp_lat`, `kp_yaw`, `v_max` | 0,6; 4,0; 2,0; 0,2 | Giữ `kp_yaw` ≥ 2,5 · `v_max` · `kp_lat` |
 | `law.v_max` | 0,2 m/s | Lần đầu trên xe thật: 0,1 m/s (và `pid.v_max`) |
+| `fsm.goal_tol_x` | 0,01 m | Dừng khi còn chừng này. Muốn dừng sát hơn thì giảm, đã thử 0,003 trong mô phỏng |
 | `fsm.align_at`, `fsm.retreat_distance` | 0; 0,5 m | Xe nâng: độ sâu càng vào hốc + 0,1; từ 0,8 m |
 
-Trong `estimator.yaml`, số 0 ở `cloud_stride`, z của `roi.min`, `voxel_size`, `search.grid_res`, `icp.max_corr_dists`, `quality.max_sigma_yaw_deg` nghĩa là tự chọn theo cỡ vật. Điền số khác 0 thì node dùng đúng số đó cho mọi vật.
+Trong `estimator.yaml`, số 0 ở z của `roi.min`, `voxel_size`, `search.grid_res`, `icp.max_corr_dists`, `quality.max_sigma_yaw_deg` nghĩa là tự chọn theo cỡ vật. Điền số khác 0 thì node dùng đúng số đó cho mọi vật.
 
 Template: tên file có sẵn, hoặc đường dẫn đầy đủ. Pallet rộng khác 80 cm phải có mẫu riêng.
 
@@ -470,7 +473,7 @@ Template: tên file có sẵn, hoặc đường dẫn đầy đủ. Pallet rộn
 
 ## 14. Lỗi đã gặp, đừng làm lại
 
-Đây là các lỗi thật đã sửa và có bài kiểm thử giữ lại; bỏ đoạn mã tương ứng thì lỗi quay lại. Riêng dòng 16, 17, 18 là quy tắc rút ra khi đo, chưa có bài kiểm thử riêng.
+Đây là các lỗi thật đã sửa và có bài kiểm thử giữ lại; bỏ đoạn mã tương ứng thì lỗi quay lại. Riêng dòng 17, 18, 19 là quy tắc rút ra khi đo, chưa có bài kiểm thử riêng.
 
 **Nhận dạng:**
 
@@ -485,24 +488,25 @@ Template: tên file có sẵn, hoặc đường dẫn đầy đủ. Pallet rộn
 9. **Chỉ thấy một hàng chân thì chưa biết là chân trước hay chân sau.** Xe đẩy từng bị báo xa hơn thật 85 cm. Chặn ở `_one_row_off`.
 10. **Phần ngoài khung hình không tính là thiếu,** nhưng chỉ khi mặt trước còn trong hình.
 11. **Đừng dùng bộ số của pallet cho vật khác.** Lệnh `live` và node ROS 2 từng làm vậy: thùng 15 đến 30 cm bị từ chối gần hết, còn tủ cao 120 cm lại được nhận là thùng cao 40 cm đã khai. Viết mã mới thì đừng truyền `EstimatorParams()`; bỏ trống `params` là bộ nhận dạng tự chọn.
+12. **Đừng lấy bớt điểm của camera.** Lệnh `live` và node ROS 2 từng chỉ lấy một phần tư: pallet chở hàng kẹp giữa hai chồng hàng thì 7 trong 160 chỗ đứng gần như không khung nào nhận ra, vì chồng hàng kề bên được điểm cao hơn pallet thật. Lấy hết thì nhận đủ ở cả 7 chỗ.
 
 **Lidar:**
 
-12. **Không có điểm chưa chắc là trống.** Phải có tia đi xuyên qua mới là trống (`core/rays.py`).
-13. **Khử méo theo odometry lúc quét,** và giờ của lidar phải cùng đồng hồ với odometry. Dấu hiệu sai: đứng yên thì đúng, đang xoay thì lệch.
-14. **Lidar 2D phải khai độ cao tia quét,** vì nó không thấy sàn.
+13. **Không có điểm chưa chắc là trống.** Phải có tia đi xuyên qua mới là trống (`core/rays.py`).
+14. **Khử méo theo odometry lúc quét,** và giờ của lidar phải cùng đồng hồ với odometry. Dấu hiệu sai: đứng yên thì đúng, đang xoay thì lệch.
+15. **Lidar 2D phải khai độ cao tia quét,** vì nó không thấy sàn.
 
 **Camera và điều khiển:**
 
-15. **Ghép hình với odometry lúc chụp,** không phải lúc xử lý xong. Đang quay 0,5 rad/s mà ghép trễ 0,1 giây thì sai 3°.
-16. **RealSense: tắt lọc thời gian và lấp lỗ.** Lọc thời gian làm vị trí trễ khi xe chạy, lấp lỗ bịa điểm vào hốc càng.
-17. **PID phải hai tầng,** lệch ngang ra góc lái rồi góc lái ra tốc độ quay. Đưa thẳng lệch ngang vào tốc độ quay thì xe dao động. Không dùng tích phân.
-18. **Xuất phát cách điểm dừng từ 1,4 m** khi dùng PID. Gần hơn thì chưa kịp thẳng.
+16. **Ghép hình với odometry lúc chụp,** không phải lúc xử lý xong. Đang quay 0,5 rad/s mà ghép trễ 0,1 giây thì sai 3°.
+17. **RealSense: tắt lọc thời gian và lấp lỗ.** Lọc thời gian làm vị trí trễ khi xe chạy, lấp lỗ bịa điểm vào hốc càng.
+18. **PID phải hai tầng,** lệch ngang ra góc lái rồi góc lái ra tốc độ quay. Đưa thẳng lệch ngang vào tốc độ quay thì xe dao động. Không dùng tích phân.
+19. **Xuất phát cách điểm dừng từ 1,4 m** khi dùng PID. Gần hơn thì chưa kịp thẳng.
 
 **Ứng dụng:**
 
-19. **Giữ hai lớp chặn trong `app/server.py`:** kiểm tra `Host` (trang web lạ trỏ tên miền về máy này) và `Content-Type` (trang lạ gửi lén). Ứng dụng không có mật khẩu nên đây là lớp bảo vệ duy nhất.
-20. **Luồng đo không được chết.** Lỗi ở một khung thì báo rồi thử lại.
+20. **Giữ hai lớp chặn trong `app/server.py`:** kiểm tra `Host` (trang web lạ trỏ tên miền về máy này) và `Content-Type` (trang lạ gửi lén). Ứng dụng không có mật khẩu nên đây là lớp bảo vệ duy nhất.
+21. **Luồng đo không được chết.** Lỗi ở một khung thì báo rồi thử lại.
 
 Số liệu trước và sau khi sửa: [BAI_TOAN_POINT_CLOUD.md](knowledge/BAI_TOAN_POINT_CLOUD.md#trước-và-sau).
 
@@ -531,7 +535,7 @@ Số liệu trước và sau khi sửa: [BAI_TOAN_POINT_CLOUD.md](knowledge/BAI_
 
 ## 16. Số để so sau khi sửa thuật toán
 
-Sửa bất cứ gì trong `core/` thì chạy lại và so với bảng này. Mỗi lệnh chạy 15 đến 30 giây trên laptop i5-11400H. Bảng này đo lại ngày 27/12/2026.
+Sửa bất cứ gì trong `core/` thì chạy lại và so với bảng này. Trên laptop i5-11400H mỗi lệnh `benchmark` chạy 15 đến 30 giây, `sim_docking` hơn một phút. Bảng này đo lại ngày 27/12/2026.
 
 | Lệnh (trong `ros2_ws/src/camera3d_docking`) | Phải ra |
 |---|---|
@@ -547,7 +551,7 @@ Sửa bất cứ gì trong `core/` thì chạy lại và so với bảng này. M
 
 Lidar, pallet cách 1,5 m, P95: 16 tia 0,16° và 2 mm; 32 tia 0,07° và 1 mm; Livox 0,15° và 2 mm; 2D 0,13° và 2 mm. Bảng đầy đủ trong [XU_LY_LIDAR.md](knowledge/XU_LY_LIDAR.md#đo-được-chính-xác-tới-đâu).
 
-Tốc độ trên cùng máy, lúc đang bám: camera 20 đến 40 ms mỗi khung. Lidar tính cả khử méo và gộp vòng quét: 2D 16 ms, Livox 57 ms, 16 tia 61 ms, 32 tia 90 ms mỗi vòng, tức 32 tia đã sát mức 100 ms của lidar quay 10 vòng/giây. Lần tìm đầu 0,2 đến 0,5 giây.
+Tốc độ trên cùng máy, lúc đang bám: camera 20 đến 45 ms mỗi khung. Lidar tính cả khử méo và gộp vòng quét: 2D 16 ms, Livox 57 ms, 16 tia 61 ms, 32 tia 90 ms mỗi vòng, tức 32 tia đã sát mức 100 ms của lidar quay 10 vòng/giây. Lần tìm đầu 0,2 đến 0,5 giây.
 
 Bảng "Vật khác" và 960 lần đưa nhầm vật trong README đo bằng script tạm, không có trong repo. Muốn đo lại thì viết mới từ `SyntheticCamera` (`cameras/virtual.py`), `SyntheticLidar` (`cameras/lidar.py`) và `build` (`app/objects.py`); `test/test_any_object.py` có sẵn mẫu.
 

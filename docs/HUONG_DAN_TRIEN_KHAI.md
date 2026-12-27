@@ -263,10 +263,10 @@ ros2 service call /pose_estimator/enable std_srvs/srv/SetBool "{data: true}"
 
 Chạy `ros2 run camera3d_docking benchmark` trên robot, rồi chỉnh theo thứ tự:
 
-1. `cloud_stride: 3`, `voxel_size: 0.025`. Để 0 thì node tự chọn theo cỡ vật: 2 và 0.02 với vật từ 40 cm trở lên, nhỏ hơn với vật nhỏ.
-2. Giảm độ phân giải trên driver camera.
-3. `max_rate_hz: 10 → 5`. Docking chậm vẫn đủ chính xác.
-4. `search.yaw_step_deg: 3 → 4`, `search.yaw_range_deg: 45 → 30`. Chỉ ảnh hưởng lúc tìm kiếm.
+1. `max_rate_hz: 10 → 5`. Docking chậm vẫn đủ chính xác.
+2. `search.yaw_step_deg: 3 → 4`, `search.yaw_range_deg: 45 → 30`. Chỉ ảnh hưởng lúc tìm kiếm.
+3. `cloud_stride: 2`, hoặc giảm độ phân giải trên driver camera. Mỗi khung nhanh hơn khoảng 40%, nhưng dễ không thấy vật: trong mô phỏng, pallet kẹp giữa hai chồng hàng thì 7 trong 160 chỗ đứng gần như không khung nào nhận ra. Lấy hết điểm thì nhận đủ.
+4. `lidar.scans: 10 → 5` nếu dùng lidar.
 5. Vẫn chưa đủ thì port `core/registration.py` sang C++ (pybind11), hoặc dùng `small_gicp`.
 
 **Nghiệm thu:** ≥ 10 Hz ở chế độ bám, CPU < 50% một nhân.

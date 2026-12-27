@@ -43,7 +43,7 @@ def add_camera_args(ap, default: str = "synthetic") -> None:
                     help="độ phân giải depth, vd 848x480 (mặc định tùy camera)")
     ap.add_argument("--fps", type=int)
     ap.add_argument("--template", default="euro_pallet.npz", help="file .npz hoặc tên template có sẵn")
-    ap.add_argument("--stride", type=int, help="lấy 1/stride số hàng và cột (mặc định 2; vật dưới 40 cm: 1, lấy hết)")
+    ap.add_argument("--stride", type=int, default=1, help="máy yếu: 2, chỉ lấy một nửa số hàng và cột (dễ mất vật hơn)")
 
 
 def add_lidar_args(ap) -> None:
@@ -184,7 +184,6 @@ def main(argv=None) -> int:
             return 1
     else:
         pipe = DockingPipeline(template, mount, goal, a.staging, a.backward)
-    stride = a.stride or pipe.estimator.params.stride
     fsm = None
     if a.dock:
         fsm = DockingFSM(params=FsmParams(backward=a.backward),
@@ -206,7 +205,7 @@ def main(argv=None) -> int:
                 if a.lidar:                       # lidar cần cả đoạn đường trong lúc quét để khử méo
                     det = pipe.update(frame, odom if use_odom else None)
                 else:
-                    det = pipe.update(frame, odom.at(frame.stamp) if use_odom else None, stride)
+                    det = pipe.update(frame, odom.at(frame.stamp) if use_odom else None, a.stride)
                 ms = 1000 * (time.perf_counter() - t0)
                 now = time.monotonic() if live else frame.stamp
                 here = odom.at(now) if use_odom else None
