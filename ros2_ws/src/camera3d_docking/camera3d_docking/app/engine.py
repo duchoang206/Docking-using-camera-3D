@@ -30,9 +30,10 @@ from ..core.cloud import finite_points
 from ..core.estimator import EstimatorParams, Status
 from ..core.geometry import R_LINK_FROM_OPTICAL, T_from_xyz_yaw, inv_T, pose2d, transform_points
 from ..core.lidar import MODELS, LidarFrame, LidarPipeline
-from ..core.pipeline import DockingPipeline
+from ..core.pipeline import DockingPipeline, OdomBuffer
+from ..core.shapes import camera_mount
 from ..tools.live import Links
-from . import check, objects, picture, scan
+from . import check, dock, objects, picture, scan
 from .objects import DeclarationError, Field, ObjectStore
 
 
@@ -58,11 +59,13 @@ SETTINGS = {
         Field("x", "Nằm trước tâm xe", 0.0, -3000.0, 3000.0),
         Field("y", "Nằm bên trái tâm xe", 0.0, -1500.0, 1500.0),
         Field("yaw", "Xoay sang trái", 0.0, -180.0, 180.0, "°")),
+    "robot": dock.ROBOT,
     "output": (
         Field("udp", "Gửi UDP tới", "", type="address", hint="địa chỉ:cổng, ví dụ 192.168.1.50:5005"),
         Field("serial", "Cổng nối tiếp", "", type="text", hint="ví dụ COM5 hoặc /dev/ttyUSB0"),
         Field("baud", "Tốc độ cổng nối tiếp", 115200.0, 1200.0, 4000000.0, "baud"),
-        Field("stop", "Xe dừng cách mặt vật", 350.0, 0.0, 3000.0, hint="tính từ tâm xe")),
+        Field("odom", "Nhận odometry ở cổng UDP", 0.0, 0.0, 65535.0, "",
+              hint='xe gửi {"x", "y", "yaw"} (mét, radian) tới cổng này, ví dụ 5006; 0: không nhận')),
 }
 
 # Trạng thái -> (tiêu đề, người dùng nên làm gì). Lời giải thích kỹ thuật của bộ nhận dạng đi kèm ở "detail".
@@ -95,8 +98,11 @@ ZERO_FRAMES = 30                         # đặt mốc 0 theo chừng này khun
 
 
 class Demo:
-    """Phần chung của camera ảo và lidar ảo: chạy theo giờ thật, đổi được vật và chỗ đứng trong lúc chạy."""
-    pace, _due = True, 0.0
+    """Phần chung của camera ảo và lidar ảo: chạy theo giờ thật, đổi được vật và chỗ đứng trong lúc chạy.
+
+    Gắn trên một xe ảo (``car``): xe chạy theo lệnh, camera nhìn về phía xe vào vật (``turn``: đuôi xe).
+    """
+    pace, _due, turn, eye, clock = True, 0.0, 0.0, 0.0, staticmethod(time.monotonic)
 
     def show(self, model) -> None:
         """Vật ghép từ khối hộp thì chiếu khối hộp; vật quét và bản vẽ CAD thì dùng các điểm bề mặt."""
@@ -105,17 +111,26 @@ class Demo:
             self.dots = model.template.points
             self.gap = 1.5 * float(np.median(model.template.kdtree().query(self.dots[::20], k=2)[0][:, 1]))
 
-    def place(self, angle: float, lateral: float, distance: float) -> None:
-        """Đặt vật sao cho phép đo đúng phải ra góc (độ), lệch ngang và khoảng cách (mm) này."""
-        a, d, q = math.radians(angle), distance / 1000.0, lateral / 1000.0
-        self.object_pose = (d * math.cos(a) + q * math.sin(a), d * math.sin(a) - q * math.cos(a), a)
+    def aim(self, eye: float, turn: float) -> None:
+        """Camera nằm trước tâm xe ``eye`` mét, nhìn lệch khỏi mũi xe ``turn`` radian (đuôi xe: nửa vòng)."""
+        self.eye, self.turn = eye, turn
 
-    def _in_time(self, frame, period: float):
+    def place(self, angle: float, lateral: float, distance: float) -> None:
+        """Đưa xe về chỗ cũ rồi đặt vật sao cho camera phải đo ra góc (độ), lệch ngang và khoảng cách (mm) này."""
+        a, d, q = math.radians(angle), distance / 1000.0, lateral / 1000.0
+        x, y = d * math.cos(a) + q * math.sin(a) + self.eye, d * math.sin(a) - q * math.cos(a)
+        c, s = math.cos(self.turn), math.sin(self.turn)      # camera nhìn ra phía đuôi thì vật cũng ở phía đó
+        self.object_pose = (c * x - s * y, s * x + c * y, a + self.turn)
+        self.car = dock.VirtualCar(self.turn)
+
+    def _drive(self, period: float) -> float:
+        """Chờ tới giờ chụp, cho xe chạy tới lúc đó; trả về giờ chụp."""
         if self.pace:
             time.sleep(max(0.0, self._due - time.monotonic()))
             self._due = time.monotonic() + period
-        frame.stamp = time.monotonic()
-        return frame
+        now = self.clock()
+        self.car.run(now)
+        return now
 
 
 class DemoCamera(Demo, SyntheticCamera):
@@ -127,9 +142,14 @@ class DemoCamera(Demo, SyntheticCamera):
         self.show(model)
         self.place(**place)
 
+    def aim(self, eye: float, turn: float) -> None:
+        super().aim(eye, turn)
+        self.cam_x, self.T_base_optical = eye, camera_mount(eye, self.cam_h, self.cam_pitch)
+
     def _cover(self, depth: np.ndarray) -> None:
-        c, (x, y, yaw) = self.camera, self.object_pose
-        X, Y, Z = transform_points(inv_T(self.T_base_optical) @ T_from_xyz_yaw(x, y, 0.0, yaw), self.dots).T
+        c, (x, y, yaw), here = self.camera, self.object_pose, self.robot_pose
+        T_world_optical = T_from_xyz_yaw(here[0], here[1], 0.0, here[2]) @ self.T_base_optical
+        X, Y, Z = transform_points(inv_T(T_world_optical) @ T_from_xyz_yaw(x, y, 0.0, yaw), self.dots).T
         u, v = c.fx * X / Z + c.cx, c.fy * Y / Z + c.cy
         Z = Z + self.rng.normal(0.0, 0.0015 * Z ** 2)
         r = math.ceil(0.5 * self.gap * c.fx / max(float(Z.min()), 0.2))   # mỗi điểm phủ (2r+1)² điểm ảnh cho kín bề mặt
@@ -142,10 +162,13 @@ class DemoCamera(Demo, SyntheticCamera):
         depth[~np.isfinite(depth)] = 0.0
 
     def read(self, timeout: float = 2.0):
+        now = self._drive(1.0 / self.fps)
+        self.robot_pose = self.car.seen
         frame = super().read(timeout)
         if self.dots is not None:
             self._cover(frame.depth)
-        return self._in_time(frame, 1.0 / self.fps)
+        frame.stamp = now
+        return frame
 
 
 class DemoLidar(Demo, SyntheticLidar):
@@ -160,8 +183,14 @@ class DemoLidar(Demo, SyntheticLidar):
         self.show(model)
         self.place(**place)
 
+    def aim(self, eye: float, turn: float) -> None:
+        super().aim(eye, turn)
+        self.mount = replace(self.mount, x=eye)
+
     def read(self, timeout: float = 2.0):
-        return self._in_time(super().read(timeout), 0.1)
+        now = self._drive(0.1)
+        self.path = self.car.path if self.turn or any(self.car.pose) else None    # đứng yên thì vòng quét không méo
+        return super().read(timeout, stamp=now)
 
 
 class Settings(dict):
@@ -211,6 +240,10 @@ class Engine:
         self._off_level = 0
         self._frames = deque(maxlen=40)
         self._scan = self._check = None
+        self._dock = self._driving = None                  # lượt vào vật đang chạy hoặc vừa xong; lượt bộ đo đang lái
+        self.plan = None                                   # cách vào vật đang đo
+        self._odom = OdomBuffer()                          # xe đã đi tới đâu, theo hướng camera nhìn
+        self._called = ("", -math.inf)                     # lệnh gọi gần nhất của robot, và lúc nhận
         self._log = check.CheckLog(data_dir)
         self._seq, self._last = 0, None
         self._state, self._picture = {}, (0, b"")
@@ -224,6 +257,7 @@ class Engine:
 
     def close(self) -> None:
         """Dừng đo và báo robot dừng."""
+        self._end_dock("Ứng dụng vừa tắt")
         self._stop.set()
         if self._thread:
             self._thread.join(5.0)
@@ -245,8 +279,9 @@ class Engine:
         with self._lock:
             out, stamp = dict(self._last[0]), self._last[1]
         age = self.clock() - stamp
-        if out["ok"] and age > 0.5:
-            out = {"seq": out["seq"], "ok": False, "status": "STALE"}
+        if age > 0.5 and (out["ok"] or "v" in out):
+            still = {"v": 0.0, "w": 0.0, "dock": out["dock"]} if "dock" in out else {}
+            out = {"seq": out["seq"], "ok": False, "status": "STALE", **still}
         return {**out, "age": round(max(age, 0.0), 3)}
 
     def picture(self) -> bytes:
@@ -288,24 +323,38 @@ class Engine:
             changed = {k for k, v in new.items() if v != self.settings[section][k]}
             self.settings[section] = new
             self.settings.save()
-            if section == "demo" and isinstance(self.camera, Demo):
-                self.camera.place(**new)
+            if section in ("demo", "mount", "robot"):
+                self._set_demo()
             if changed:
                 if section != "output":
                     self._end_check()
-                self._todo |= {"camera": {"camera"}, "mount": {"level", "pipe"}, "output": {"links", "pipe"}}.get(
-                    section, set())
+                    self._end_dock()
+                self._todo |= {"camera": {"camera"}, "mount": {"level", "pipe"}, "robot": {"pipe"},
+                               "output": {"links"}}.get(section, set())
             return new
+
+    def _set_demo(self) -> None:
+        """Đặt lại xe ảo, camera trên nó, và vật, theo cài đặt."""
+        if isinstance(self.camera, Demo):
+            self.camera.aim(self.settings["mount"]["x"] / 1000, self._turn)
+            self.camera.place(**self.settings["demo"])
+            self._odom = OdomBuffer()                      # xe ảo mới, odometry đếm lại từ 0
+
+    @property
+    def _turn(self) -> float:
+        """Phía xe vào vật lệch khỏi mũi xe thật bao nhiêu (radian). Trong ứng dụng, phía đó luôn là phía trước."""
+        return math.pi if self.settings["robot"]["side"] == "back" else 0.0
 
     def select(self, key: str) -> None:
         with self._lock:
-            spec = self.store.get(key)
+            spec = self.store.get(key) or self.store.find(key)
             if spec is None:
                 raise DeclarationError("Không có vật này trong danh sách")
-            objects.build(spec, self.store.file(key))        # hỏng thì báo ngay, giữ vật đang đo
-            self.settings["object"] = key
+            objects.build(spec, self.store.file(spec["id"]))         # hỏng thì báo ngay, giữ vật đang đo
+            self.settings["object"] = spec["id"]
             self.settings.save()
             self._end_check()
+            self._end_dock()
             self._todo.add("object")
 
     def save_object(self, spec: dict, file: tuple | None = None) -> dict:
@@ -314,6 +363,7 @@ class Engine:
             spec = self.store.save(spec, file)
             if spec["id"] == self.selected:
                 self._end_check()
+                self._end_dock()
                 self._todo.add("object")
             return spec
 
@@ -323,6 +373,7 @@ class Engine:
                 raise DeclarationError("Phải còn ít nhất một vật")
             self.store.delete(key)
             self._end_check()
+            self._end_dock()
             self._todo.add("object")
 
     def zero(self) -> None:
@@ -354,6 +405,7 @@ class Engine:
         self.settings["mount"] = self.settings.check("mount", {**self.settings["mount"], **values})
         self.settings.save()
         self._end_check()
+        self._end_dock()
         self._todo.add("pipe")
 
     def scan(self, name: str, timeout: float = 30.0) -> dict:
@@ -364,6 +416,7 @@ class Engine:
                                        "hoặc quét bằng camera")
             if self._scan is not None:
                 raise DeclarationError("Đang quét, chờ một chút")
+            self._refuse_while_docking()
             job = self._scan = {"name": name, "frames": [], "done": threading.Event(), "result": None}
         if self._thread is None:
             while not job["done"].is_set():
@@ -392,6 +445,7 @@ class Engine:
     def _can_collect(self) -> None:
         if self._check is not None:
             raise DeclarationError("Đang đo, chờ một chút")
+        self._refuse_while_docking()
         if self.frame is None:
             raise DeclarationError(f"{self._state['title']}: chưa đo được")
 
@@ -428,6 +482,104 @@ class Engine:
                 job["error"] = error
                 job["done"].set()
 
+    # ------------------------------------------------------------------ gọi mã vật, xe tự vào
+    def dock(self, code: str) -> dict:
+        """Cho xe vào vật mang mã ``code``. Trả về cách vào; diễn biến xem ở ``state()["dock"]``."""
+        code = str(code or "").strip().upper()
+        with self._lock:
+            run, spec = self._dock, self.store.find(code)
+            if spec is None:
+                raise DeclarationError(f"Không có vật nào mang mã {code[:20]}" if code else "Thiếu mã của vật cần vào")
+            if run is not None and not run.over and run.code == code:
+                return run.plan.view()
+            plan = self.plan_for(spec, objects.build(spec, self.store.file(spec["id"])))
+            why = self._why_not(plan, self._state["title"])
+            if why:
+                raise DeclarationError(why)
+            if spec["id"] != self.selected:
+                self.select(spec["id"])
+            self._end_check()
+            self._end_dock()
+            if isinstance(self.camera, Demo):              # xe thật thì bộ dẫn đường đã đưa tới đây
+                far = next(f for f in SETTINGS["demo"] if f.key == "distance")
+                away = -1000 * plan.start - self.settings["mount"]["x"]
+                self.settings["demo"] = {**self.settings["demo"], far.key: min(max(away, far.lo), far.hi)}
+                self._set_demo()
+            self._dock = dock.Run(spec, plan, self.settings["robot"])
+            self._todo.add("pipe")                         # bỏ những gì đã đo trước đó: từ đây vị trí tính theo odometry
+            return plan.view()
+
+    def plan_for(self, spec: dict, model):
+        """Xe vào vật này ra sao, với số đo của xe và chỗ gắn camera đang khai."""
+        x = self.settings["mount"]["x"]
+        plan = dock.plan(spec, model, self.settings["robot"], x / 1000)
+        if x == 0 and self.camera is not None and not isinstance(self.camera, Demo):
+            plan = replace(plan, notes=(*plan.notes, "Camera đang khai nằm ngay tâm xe. Không phải vậy thì vào Cài đặt sửa ô "
+                                                     "Nằm trước tâm xe, nếu không xe dừng sai chỗ"))
+        return plan
+
+    def _why_not(self, plan, title: str) -> str:
+        """Vì sao lúc này chưa cho xe vào vật được; rỗng: cho được."""
+        if self._check is not None or self._scan is not None:
+            return "Đang đo, chờ một chút"
+        if plan.problems:
+            return plan.problems[0]
+        if self.frame is None or self.pipe is None:
+            return f"{title}: chưa cho xe vào được"
+        if isinstance(self.camera, Demo):
+            return ""
+        if not self.settings["robot"]["ready"]:
+            return "Chưa xác nhận số đo của xe: vào Cài đặt, phần Xe, nhập cho đúng rồi đánh dấu ô đầu tiên"
+        if plan.needs_odom and self._odom.at(self.clock()) is None:
+            return ("Xe chưa gửi odometry. Đoạn cuối camera quá gần nên không còn thấy vật, xe phải tự biết mình đã đi bao "
+                    "xa: gửi dòng $ODOM qua cổng nối tiếp, hoặc JSON qua cổng UDP khai trong Cài đặt")
+        return ""
+
+    def halt(self, why: str = "Đã dừng theo lệnh") -> None:
+        """Dừng lượt đang chạy; xe đứng lại từ gói kế tiếp."""
+        with self._lock:
+            if self._dock is not None and not self._dock.over:
+                self._end_dock(why)
+
+    def _end_dock(self, why: str = "Vật, camera hoặc cài đặt vừa đổi nên xe dừng lại", failed: bool = False,
+                  forget: bool = True) -> None:
+        with self._lock:
+            run = self._dock
+            if run is None:
+                return
+            if run.over:
+                self._dock = None if forget else run
+                return
+            (run.fail if failed else run.stop)(why)
+            self._todo.add("pipe")
+
+    def _refuse_while_docking(self) -> None:
+        if self._dock is not None and not self._dock.over:
+            raise DeclarationError("Xe đang vào vật: chờ xong, hoặc dừng xe trước")
+
+    def _listen(self) -> None:
+        """Nghe odometry và lệnh gọi của robot."""
+        heard, calls = [], []
+        if self.links is not None:
+            try:
+                heard, calls = self.links.read_odom(self.clock()), self.links.take_calls()
+            except OSError as ex:
+                self._link_error = f"Không nghe được robot: {ex}"
+        if isinstance(self.camera, Demo):
+            self.camera.car.run(self.clock())
+            heard = self.camera.car.read_odom()
+        for t, x, y, yaw in heard:
+            self._odom.add(t, x, y, yaw + self._turn)
+        for code in calls:
+            last, self._called = self._called, (code, self.clock())
+            if code == last[0] and self._called[1] - last[1] < 1.0:
+                continue                                   # robot gửi lặp cho chắc: vẫn là lần gọi đó
+            try:
+                self.dock(code) if code else self.halt("Đã dừng theo lệnh của robot")
+            except DeclarationError as ex:
+                self._end_dock(str(ex))
+                self._dock = dock.Refusal(code[:8], str(ex))
+
     # ------------------------------------------------------------------ luồng đo
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -450,6 +602,7 @@ class Engine:
         if "level" in todo:
             self._floor = None
         if self.camera is None and not self._find_camera():
+            self._listen()
             return
         try:
             frame = self.camera.read(2.0)
@@ -460,6 +613,7 @@ class Engine:
         if frame is None:                                  # hết file phát lại: mở lại từ đầu
             self._close_camera()
             return
+        self._listen()
         self._measure(frame, rebuild=bool(todo & {"object", "pipe"}))
         if self._scan is not None:
             self._scan_frame(frame)
@@ -471,7 +625,7 @@ class Engine:
         return key if self.store.get(key) else self.store.all()[0]["id"]
 
     def _load_object(self) -> None:
-        first = self.selected
+        first, self.plan = self.selected, None
         self._publish("PREPARING")
         for spec in sorted(self.store.all(), key=lambda s: s["id"] != first):
             try:
@@ -490,8 +644,10 @@ class Engine:
         reason = ""
         if kind == "synthetic":
             self.camera = DemoCamera(self.model, self.settings["demo"], self.pace)
+            self.camera.clock = lambda: self.clock()
         elif kind.startswith("lidar-"):
             self.camera = DemoLidar(kind[6:], self.model, self.settings["demo"], self.pace)
+            self.camera.clock = lambda: self.clock()
         elif kind == "remote" or not self.local or (kind == "auto" and self.remote.alive):
             self.camera = self.remote
         else:
@@ -501,7 +657,9 @@ class Engine:
                 reason = str(ex)
         self._floor = None
         self._frames.clear()
+        self._odom = OdomBuffer()
         if self.camera is not None:
+            self._set_demo()
             return True
         self._publish("NO_CAMERA", reason)
         if self.pace:                                      # thử lại sau 2 giây, sớm hơn nếu có hình từ xa
@@ -512,6 +670,7 @@ class Engine:
 
     def _close_camera(self) -> None:
         self._end_check("Camera ngừng gửi hình giữa chừng: lần đo này bỏ, hãy đo lại")
+        self._end_dock("Camera ngừng gửi hình nên xe dừng lại", failed=True, forget=False)
         if self.camera is not None and self.camera is not self.remote:
             try:
                 self.camera.close()
@@ -560,27 +719,60 @@ class Engine:
         elif self._floor is None and auto and not self._level(frame):
             why = "NO_FLOOR"
         if why:
-            self.pipe = None
-            self._publish(why, view=self._view(frame))
+            self._cannot_measure(why, "", frame)
             return
         try:
             if self.pipe is None or rebuild:
                 self._build_pipe()
-            det = self.pipe.update(frame)
-            if self._level(frame, det):                    # camera vừa bị dời: đo lại khung này
+            run = self._active()
+            there = self._odom.at(frame.stamp) if run else None
+            det = self.pipe.update(frame, there if self.lidar is None or there is None else self._odom)
+            if run is None and self._level(frame, det):    # camera vừa bị dời: đo lại khung này
                 self._build_pipe()
                 det = self.pipe.update(frame)
         except ValueError as ex:                           # lidar 2D quét ngang qua phía trên vật
             if self.pipe is not None:
                 raise
-            self._publish("SETUP_ERROR", str(ex), self._view(frame))
+            self._cannot_measure("SETUP_ERROR", str(ex), frame)
             return
-        fix = self.pipe.coordinates()
-        self._publish(det.status.value, det.message, self._view(frame), det, fix, 1000 * (time.perf_counter() - t0))
+        if run is not None:
+            self._listen()                                 # trong lúc đo xe vẫn chạy: hỏi lại nó đang ở đâu
+            run = self._active()
+        if run is None:
+            fix, speed = self.pipe.coordinates(), (0.0, 0.0)
+        else:
+            now = self.clock()
+            here = self._odom.at(now)
+            fix = self.pipe.coordinates(here, now)
+            speed = self._steer(run, now, fix, here)
+        self._publish(det.status.value, det.message, self._view(frame), det, fix, 1000 * (time.perf_counter() - t0), speed)
+
+    def _cannot_measure(self, why: str, detail: str, frame) -> None:
+        self.pipe = None
+        self._end_dock(f"{ADVICE[why][0]} nên không vào được", failed=True, forget=False)
+        self._publish(why, detail, self._view(frame))
+
+    def _active(self):
+        """Lượt vào vật mà bộ đo hiện tại được dựng cho nó; None: đang đo thường, hoặc lượt đó vừa bị dừng."""
+        run = self._driving
+        return run if run is not None and run is self._dock and not run.over else None
+
+    def _steer(self, run, now: float, fix, here) -> tuple:
+        v, w = run.step(now, fix, here)
+        if run.over:                                       # về đo thường: bỏ vị trí đang giữ theo odometry
+            self._todo.add("pipe")
+        return (v, w) if fix is not None else (0.0, 0.0)
 
     def _build_pipe(self) -> None:
-        t, self.pipe = self.model.template, None
-        options = {"goal": (-self.settings["output"]["stop"] / 1000, 0.0, 0.0), "params": EstimatorParams.for_object(t)}
+        t = self.model.template
+        with self._lock:
+            run = self._dock
+            self._driving = run if run is not None and not run.over and run.code == self.spec["code"] else None
+        self.plan = self.plan_for(self.spec, self.model)
+        # Đang lái thì máy trạng thái tự lo việc mất dấu, và lùi ra cũng cần biết mình đang ở đâu.
+        options = {"goal": (self.plan.goal, 0.0, 0.0), "staging": -self.plan.start, "hold": 15.0 if self._driving else 1.0,
+                   "params": EstimatorParams.for_object(t)}
+        self.pipe = None
         self.pipe = (DockingPipeline(t, self._mount(), **options) if self.lidar is None
                      else LidarPipeline(t, self.lidar, self._mount(), **options))
 
@@ -609,7 +801,8 @@ class Engine:
         job["done"].set()
 
     # ------------------------------------------------------------------ công bố kết quả
-    def _publish(self, status: str, detail: str = "", view=None, det=None, fix=None, ms: float = 0.0) -> None:
+    def _publish(self, status: str, detail: str = "", view=None, det=None, fix=None, ms: float = 0.0,
+                 speed: tuple = (0.0, 0.0)) -> None:
         title, advice = ADVICE.get(status, ("Đang đo", ""))
         if status == "NO_CAMERA":
             advice = advice if self.local else NO_CAMERA_IN_DOCKER
@@ -619,7 +812,10 @@ class Engine:
         advice = advice or detail
         now = self.clock()
         with self._lock:
-            job = self._check
+            run, job = self._dock, self._check
+            task = run.view() if run is not None else None
+            if task is not None and (task["running"] or task["state"] == "DOCKED" and fix is None):
+                title, advice = task["title"], ""          # lời khuyên khi đo thường không hợp lúc xe đang chạy
             if job is not None and view is not None:
                 if self.lidar is None and len(job["poses"]) % job["every"] == 0:
                     job["pictures"].append(self._frames[-1])
@@ -632,7 +828,7 @@ class Engine:
         gaps = np.diff([f.stamp for f in list(self._frames)[-10:]])
         fps = 1 / max(float(np.median(gaps)), 1e-3) if len(gaps) else 0.0
         shown = self.frame if status == "PREPARING" else view                  # đang dựng vật mới: giữ hình đang có
-        mount = self.settings["mount"]
+        mount, car = self.settings["mount"], self.settings["robot"]
         state = {
             "status": status, "title": title, "message": advice, "detail": detail, "pose": None, "outline": [],
             "camera": {"ok": shown is not None, "name": self.camera.name if self.camera else "",
@@ -640,7 +836,10 @@ class Engine:
                        "fps": round(fps, 1), "size": list(shown.size) if shown is not None else [0, 0],
                        "lidar": next((k for k, m in MODELS.items() if m is self.lidar), ""),
                        "points": len(self._frames[-1].points) if self.lidar and self._frames else 0},
-            "object": {"id": self.spec["id"], "name": self.spec["name"]} if self.model else None,
+            "object": {k: self.spec[k] for k in ("id", "name", "code")} if self.model else None,
+            "plan": {**self.plan.view(), "blocked": self._why_not(self.plan, title)} if self.plan is not None else None,
+            "robot": dock.shape(car) if car["ready"] or isinstance(self.camera, Demo) else [],      # chưa biết cỡ xe thật
+            "dock": task,
             "mount": {"auto": mount["auto"], "zeroed": bool(mount["yaw"] or mount["y"])},
             "ms": round(ms, 1), "link_error": self._link_error, "scanning": self._scan is not None,
             "checking": None if job is None else {"done": len(job["poses"]), "frames": job["frames"]}}
@@ -649,17 +848,24 @@ class Engine:
             m = self._mount()
             state["mount"].update(height_mm=round(1000 * m.z), pitch_deg=round(m.pitch_deg, 1),
                                   roll_deg=round(m.roll_deg, 1))
-            state["top"] = self._top_view(fix)
+            state["top"] = self._top_view(fix or (run.fix if task is not None and task["state"] == "DOCKED" else None))
+        back = self._turn != 0.0
         if fix is not None:
-            face = fix.error.remaining + self.settings["output"]["stop"] / 1000
+            face = fix.error.remaining - self.plan.goal
             pose = {"angle_deg": round(math.degrees(fix.object[2]), 2), "lateral_mm": round(1000 * fix.error.lateral, 1),
                     "distance_mm": round(1000 * face, 1)}
             state["pose"] = pose
             if det is not None and det.status == Status.OK:
                 state["outline"] = self._outline(view, det)
                 state["quality"] = {k: round(float(det.quality[k]), 4) for k in ("coverage", "rmse")}
+            fix = dock.turned(fix) if back else fix
             robot = {**json.loads(protocol.encode_json(self._seq + 1, fix, status)), **pose}
-            del robot["v"], robot["w"]                     # ứng dụng chỉ đo, không ra lệnh tốc độ
+            del robot["v"], robot["w"]                     # không ai gọi vào vật thì chỉ đo, không ra lệnh tốc độ
+        if task is not None:
+            speed = (-speed[0] if back else speed[0], speed[1]) if task["running"] else (0.0, 0.0)
+            robot.update(v=round(speed[0] + 0.0, 4), w=round(speed[1] + 0.0, 4), dock=task)
+        if isinstance(self.camera, Demo):
+            self.camera.car.command = (robot.get("v", 0.0), robot.get("w", 0.0))
         with self._new:
             self._seq += 1
             state["seq"] = robot["seq"] = self._seq
@@ -691,16 +897,19 @@ class Engine:
         self._close_links()
         o = self.settings["output"]
         self._link_error = ""
-        if o["udp"] or o["serial"]:
+        if o["udp"] or o["serial"] or o["odom"]:
             try:
-                self.links = Links(o["udp"], o["serial"], int(o["baud"]))
+                self.links = Links(o["udp"], o["serial"], int(o["baud"]), int(o["odom"]))
             except Exception as ex:  # noqa: BLE001 - cổng sai, thiếu quyền, thiếu pyserial: vẫn đo tiếp
-                self._link_error = f"Không mở được đường gửi cho robot: {ex}"
+                self._link_error = f"Không mở được đường nối với robot: {ex}"
 
     def _send(self, robot: dict, fix) -> None:
         if self.links is not None:
+            line, task = protocol.encode_line(robot["seq"], fix, robot.get("v", 0.0), robot.get("w", 0.0)), robot.get("dock")
+            if task is not None:
+                line += protocol.encode_task(task["code"], task["state"], task["lift_mm"])
             try:
-                self.links.send(protocol.encode_line(robot["seq"], fix), json.dumps(robot))
+                self.links.send(line, json.dumps(robot))
                 self._link_error = ""
             except OSError as ex:
                 self._link_error = f"Không gửi được cho robot: {ex}"

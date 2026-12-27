@@ -141,6 +141,28 @@ def test_live_docks_a_robot_over_udp(tmp_path, monkeypatch):
     assert 0.0 < 1.6 + 0.4 - x < 0.02 and abs(y - 0.1) < 0.005 and abs(math.degrees(a)) < 0.6
 
 
+def test_robot_calls_an_object_by_its_code():
+    """Robot gọi mã vật hoặc bảo dừng: dòng chữ có tổng kiểm tra, hoặc JSON."""
+    assert protocol.decode_call(protocol._frame("CALL,P1")) == "P1"
+    assert protocol.decode_call('{"dock": "p1"}') == "P1"
+    assert protocol.decode_call(protocol._frame("STOP")) == "" == protocol.decode_call('{"dock": ""}')
+    for other in ("$CALL,P1*00", protocol._frame("ODOM,1,2,3"), '{"x": 1, "y": 2, "yaw": 0}', '{"dock": null}', "CALL,P1", "{", ""):
+        assert protocol.decode_call(other) is None, other
+    assert protocol.encode_task("P1", "APPROACH", 85) == protocol._frame("TASK,P1,APPROACH,85")
+    assert protocol.encode_task("P1", "FAILED", None) == protocol._frame("TASK,P1,FAILED,0")
+
+
+def test_calls_arrive_between_odometry():
+    pytest.importorskip("serial")
+    link = live.Links(serial_port="loop://")
+    odom = protocol._frame("ODOM,500,20,-100")
+    link.port.write((odom + protocol._frame("CALL,P1") + odom).encode())
+    assert len(link.read_odom(10.0)) == 1 and link.take_calls() == ["P1"] and link.take_calls() == []
+    link.port.write(protocol._frame("STOP").encode())
+    assert link.read_odom(10.1) == [] and link.take_calls() == [""]
+    link.close()
+
+
 def test_live_reads_odometry_and_writes_serial():
     """Serial hai chiều (cổng loop:// của pyserial): dòng $ODOM bị cắt đôi vẫn đọc đúng, và cụm
     dòng tới giữa hai lần đọc được rải đều theo thời gian (dòng cuối là mới nhất)."""

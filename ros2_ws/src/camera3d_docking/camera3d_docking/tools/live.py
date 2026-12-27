@@ -91,6 +91,7 @@ class Links:
             self.port = import_sdk("serial", "pyserial").serial_for_url(serial_port, baud, timeout=0)
         self._rest = b""
         self._read_at = None
+        self._calls = []
 
     def send(self, line: str, text: str) -> None:
         if self.udp:
@@ -104,7 +105,7 @@ class Links:
         Giữa hai lần đọc robot gửi nhiều dòng (50 Hz so với 10-30 khung/s) mà không kèm giờ, nên coi
         như chúng tới cách đều nhau. Lần đọc đầu: bộ đệm còn dữ liệu cũ, chỉ lấy dòng cuối.
         """
-        from camera3d_docking.core.protocol import decode_odom
+        from camera3d_docking.core.protocol import decode_call, decode_odom
 
         texts = []
         while self.odom_sock:
@@ -115,11 +116,18 @@ class Links:
         if self.port and self.port.in_waiting:
             *lines, self._rest = (self._rest + self.port.read(self.port.in_waiting)).split(b"\n")
             texts += lines
-        poses = [o for o in (decode_odom(t.decode("utf-8", "replace")) for t in texts) if o]
+        texts = [t.decode("utf-8", "replace") for t in texts]
+        self._calls += [c for c in map(decode_call, texts) if c is not None]
+        poses = [o for o in map(decode_odom, texts) if o]
         last, self._read_at = self._read_at, now
         if last is None:
             last, poses = now, poses[-1:]
         return [(last + (now - last) * k / len(poses), *o) for k, o in enumerate(poses, 1)]
+
+    def take_calls(self) -> list:
+        """Mã vật robot vừa gọi, thấy được trong lần ``read_odom`` gần nhất; chuỗi rỗng là bảo dừng."""
+        calls, self._calls = self._calls, []
+        return calls
 
     def close(self) -> None:
         for s in (self.udp, self.port, self.odom_sock):

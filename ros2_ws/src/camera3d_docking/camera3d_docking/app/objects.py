@@ -1,17 +1,19 @@
 """Khai báo vật cần đo: người dùng nhập kích thước (mm), ở đây đổi ra mẫu cho bộ nhận dạng.
 
-Một khai báo là ``{"id", "name", "kind", "params"}``. ``KINDS`` mô tả từng loại vật cùng các ô cần nhập; giao
-diện dựng mẫu nhập từ chính bảng này, nên thêm một loại vật chỉ cần sửa ở đây.
+Một khai báo là ``{"id", "name", "kind", "params", "code", "dock"}``. ``KINDS`` mô tả từng loại vật cùng các ô cần
+nhập; giao diện dựng mẫu nhập từ chính bảng này, nên thêm một loại vật chỉ cần sửa ở đây. ``code`` là mã robot dùng
+để gọi vật, ``dock`` là cách xe vào vật (``DOCK``).
 """
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import re
 import tempfile
 import uuid
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
@@ -40,6 +42,7 @@ class Field:
     choices: tuple = ()                  # ((giá trị, nhãn), ...)
     advanced: bool = False
     hint: str = ""
+    when: tuple = ()                     # (khóa của ô khác, (các giá trị)): chỉ hiện ô này khi ô kia có giá trị đó
 
     def read(self, value):
         """Giá trị hợp lệ từ dữ liệu người dùng gửi lên."""
@@ -77,6 +80,8 @@ class Kind:
     boxes: Callable | None = None        # tham số (mét) -> list[Box]
     presets: tuple = ()                  # ((tên, {tham số}), ...)
     open_top: bool = True                # được phép có vật khác ở phía trên
+    way: str = "front"                   # cách xe vào khi người dùng chưa chọn
+    letter: str = "V"                    # chữ đầu của mã tự đặt: V1, V2, ...
 
 
 class Model:
@@ -120,6 +125,8 @@ class Model:
 def _pallet(p) -> list:
     feet, t = (p["foot_right"], p["foot_mid"], p["foot_left"]), p["board"]
     D, W, H, fd = p["depth"], p["width"], p["height"], p["foot_depth"]
+    if 0.0 < p["foot_mid"] < 0.02:
+        raise DeclarationError("Rộng chân giữa: từ 20 mm trở lên, hoặc 0 khi pallet không có chân giữa")
     if sum(feet) > W - 0.1:
         raise DeclarationError("Tổng bề rộng ba chân phải nhỏ hơn bề rộng pallet ít nhất 100 mm (chỗ cho hai càng)")
     if 3 * fd > D:
@@ -130,8 +137,9 @@ def _pallet(p) -> list:
     if p["top"] == "along":                              # ván mặt chạy dọc theo càng: pallet EUR vào cạnh 800
         boxes = euro_pallet_boxes(D, W, leg, t, feet[::-1], fd, tuple(w * (W / 0.8) for w in
                                                                     (0.145, 0.10, 0.145, 0.10, 0.145)))
-        return boxes if p["bottom"] else boxes[3:]
-    ys = (-(W - feet[0]) / 2, 0.0, (W - feet[2]) / 2)
+        return [b for b in (boxes if p["bottom"] else boxes[3:]) if b.size[1] > 0]
+    feet = [w for w in feet if w]
+    ys = (-(W - feet[0]) / 2, *([0.0] if len(feet) == 3 else []), (W - feet[-1]) / 2)
     xs = (fd / 2, D / 2, D - fd / 2)
     boxes = [Box((x, y, t + leg / 2), (fd, w, leg)) for y, w in zip(ys, feet) for x in xs]
     if p["top"] == "solid":                              # pallet nhựa: mặt liền
@@ -156,12 +164,13 @@ def _box(p) -> list:
 
 def _legs(p) -> list:
     D, W, H, leg, top = p["depth"], p["width"], p["height"], p["leg"], p["top"]
-    if 2 * leg >= min(D, W):
+    deep = p["leg_depth"] or leg
+    if 2 * leg >= W or 2 * deep >= D:
         raise DeclarationError("Cạnh chân quá lớn so với bề rộng hoặc chiều sâu")
     if top >= H:
         raise DeclarationError("Dày mặt trên phải nhỏ hơn chiều cao")
-    boxes = [Box((x, y, (H - top) / 2), (leg, leg, H - top))
-             for x in (leg / 2, D - leg / 2) for y in ((W - leg) / 2, (leg - W) / 2)]
+    boxes = [Box((x, y, (H - top) / 2), (deep, leg, H - top))
+             for x in (deep / 2, D - deep / 2) for y in ((W - leg) / 2, (leg - W) / 2)]
     for z in (*p["shelves"], H):
         if z > H or z < top:
             raise DeclarationError(f"Độ cao các tầng phải từ {1000 * top:g} đến {1000 * H:g} mm")
@@ -208,7 +217,7 @@ KINDS = {
     "pallet": Kind("Pallet", "Pallet gỗ hoặc nhựa, ba hàng chân, hai hốc càng", (
         *_size(800.0, 1200.0, 144.0, (400, 400, 80), (2000, 2000, 300)),
         Field("foot_left", "Rộng chân trái", 100.0, 20.0, 400.0, advanced=True),
-        Field("foot_mid", "Rộng chân giữa", 145.0, 20.0, 400.0, advanced=True),
+        Field("foot_mid", "Rộng chân giữa", 145.0, 0.0, 400.0, advanced=True, hint="0: không có chân giữa"),
         Field("foot_right", "Rộng chân phải", 100.0, 20.0, 400.0, advanced=True),
         Field("foot_depth", "Sâu của chân", 145.0, 20.0, 600.0, advanced=True),
         Field("board", "Dày một lớp ván", 22.0, 8.0, 60.0, advanced=True),
@@ -221,7 +230,8 @@ KINDS = {
         ("1200×1000, vào cạnh 1000", {"width": 1000, "depth": 1200}),
         ("1200×1000, vào cạnh 1200", {"width": 1200, "depth": 1000, "foot_left": 145, "foot_mid": 145,
                                       "foot_right": 145, "foot_depth": 100, "top": "across"}),
-        ("1100×1100 nhựa", {"width": 1100, "depth": 1100, "height": 150, "top": "solid", "bottom": False}))),
+        ("1100×1100 nhựa", {"width": 1100, "depth": 1100, "height": 150, "top": "solid", "bottom": False})),
+        way="fork", letter="P"),
     "box": Kind("Thùng, tủ, khối hộp", "Vật có mặt trước phẳng", (
         *_size(600.0, 400.0, 400.0),
         Field("stacked", "Có thể có đồ đặt lên trên", False, type="bool", advanced=True), LIFT), _box, (
@@ -229,11 +239,12 @@ KINDS = {
         ("Tủ 800×600×1800", {"width": 800, "depth": 600, "height": 1800})), open_top=False),
     "legs": Kind("Bàn, kệ, xe đẩy bốn chân", "Vật có chân và mặt phẳng ở trên", (
         *_size(600.0, 900.0, 900.0, (200, 200, 150)), Field("leg", "Cạnh chân", 50.0, 15.0, 300.0),
+        Field("leg_depth", "Sâu của chân", 0.0, 0.0, 600.0, advanced=True, hint="0: chân vuông"),
         Field("top", "Dày mặt trên", 30.0, 5.0, 300.0, advanced=True),
         Field("shelves", "Độ cao các tầng dưới", "", 5.0, 2500.0, type="heights", advanced=True,
               hint="ví dụ: 200, 550; để trống nếu không có"), LIFT), _legs, (
         ("Xe đẩy 600×900×900", {"shelves": "200"}),
-        ("Bàn 1200×600×750", {"width": 1200, "depth": 600, "height": 750}))),
+        ("Bàn 1200×600×750", {"width": 1200, "depth": 600, "height": 750})), way="under", letter="T"),
     "rack": Kind("Kệ kho", "Một khoang kệ: bốn cột và các dầm ngang", (
         Field("width", "Lọt lòng giữa hai cột", 1000.0, 300.0, 3000.0), Field("depth", "Sâu", 900.0, 200.0, 2000.0),
         Field("height", "Cao", 2000.0, 300.0, 4000.0), Field("upright", "Cạnh cột", 80.0, 20.0, 300.0),
@@ -251,13 +262,43 @@ KINDS = {
     "scan": Kind("Quét bằng camera", "Đặt vật trước camera rồi bấm quét, không cần đo kích thước"),
 }
 
+WAYS = (("fork", "Xỏ càng"), ("under", "Chui gầm"), ("front", "Dừng trước mặt"))
+# Xe vào vật ra sao. Các độ cao tính từ sàn tới mặt nâng: mặt trên của càng, hoặc bàn nâng.
+DOCK = (
+    Field("way", "Cách xe vào", "front", type="choice", choices=WAYS),
+    Field("gap", "Dừng còn cách mặt vật", 50.0, 0.0, 2000.0, when=("way", ("fork", "front")),
+          hint="tính từ mũi xe; xỏ càng thì tính từ lưng càng"),
+    Field("offset", "Vào sâu thêm so với giữa vật", 0.0, -1500.0, 1500.0, when=("way", ("under",)),
+          hint="0: tâm xe đứng đúng giữa vật"),
+    Field("start", "Bắt đầu vào khi còn cách", 0.0, 0.0, 4000.0, advanced=True,
+          hint="từ mũi xe hoặc mũi càng tới mặt vật; 0: tự tính"),
+    Field("lift_in", "Độ cao càng lúc vào", 0.0, 0.0, 3000.0, advanced=True, when=("way", ("fork",)),
+          hint="0: tự tính, giữa hốc"),
+    Field("lift_up", "Vào xong thì nâng tới", 0.0, 0.0, 3000.0, advanced=True, when=("way", ("fork", "under")),
+          hint="0: tự tính"),
+)
+CODE = re.compile(r"[A-Z0-9][A-Z0-9_-]{0,7}")
+
+
+def dock_fields(kind: str) -> tuple:
+    return replace(DOCK[0], default=KINDS[kind].way), *DOCK[1:]
+
+
+def read_code(value) -> str:
+    """Mã robot dùng để gọi vật; mã đi trong dòng chữ qua cổng nối tiếp nên chỉ nhận chữ không dấu và số."""
+    code = str(value or "").strip().upper()
+    if code and not CODE.fullmatch(code):
+        raise DeclarationError("Mã vật: 1 đến 8 chữ không dấu hoặc số, không có dấu cách, ví dụ P1")
+    return code
+
 
 def describe() -> dict:
     """Bảng loại vật cho giao diện, chỉ gồm kiểu JSON."""
     out = {}
     for key, k in KINDS.items():
         out[key] = {"title": k.title, "hint": k.hint, "fields": [asdict(f) for f in k.fields],
-                    "presets": [{"name": n, "params": p} for n, p in k.presets]}
+                    "presets": [{"name": n, "params": p} for n, p in k.presets],
+                    "dock": [asdict(f) for f in dock_fields(key)]}
     out["blocks"]["block"] = [asdict(f) for f in BLOCK]
     return out
 
@@ -276,7 +317,10 @@ def check(spec: dict) -> dict:
             raise DeclarationError("Tối đa 40 khối")
         params["blocks"] = [{f.key: f.read(r.get(f.key, f.default)) for f in BLOCK} for r in rows]
     name = " ".join(str(spec.get("name") or kind.title).split())[:80]
-    return {"id": spec.get("id") or "", "name": name, "kind": spec["kind"], "params": params}
+    way = spec["dock"] if isinstance(spec.get("dock"), dict) else {}
+    return {"id": spec.get("id") or "", "name": name, "kind": spec["kind"], "params": params,
+            "code": read_code(spec.get("code")),
+            "dock": {f.key: f.read(way.get(f.key, f.default)) for f in dock_fields(spec["kind"])}}
 
 
 def _meters(params: dict, fields) -> dict:
@@ -425,6 +469,9 @@ class ObjectStore:
         self.folder.mkdir(parents=True, exist_ok=True)
         if not any(self.folder.glob("*.json")):
             self.save({"id": "pallet-eur", "name": "Pallet EUR, vào cạnh 800", "kind": "pallet", "params": {}})
+        for spec in self.all():                          # do phiên bản trước ghi, khi vật chưa có mã
+            if not spec["code"]:
+                self._write(self._path(spec["id"]), self._with_code(spec))
 
     def _path(self, key: str) -> Path | None:
         return self.folder / f"{key}.json" if self.ID.fullmatch(str(key)) else None
@@ -441,13 +488,28 @@ class ObjectStore:
         except (OSError, ValueError, AttributeError):    # thiếu, hỏng, hoặc do phiên bản khác ghi
             return None
 
+    def find(self, code: str) -> dict | None:
+        """Vật mang mã này."""
+        code = str(code or "").strip().upper()
+        return next((s for s in self.all() if code and s["code"] == code), None)
+
+    def _with_code(self, spec: dict) -> dict:
+        """Khai báo kèm mã riêng của nó: mã đã chọn, không thì mã chưa ai dùng, ví dụ P2."""
+        taken = {s["code"]: s["name"] for s in self.all() if s["code"] and s["id"] != spec["id"]}
+        if spec["code"] in taken:
+            raise DeclarationError(f"Mã {spec['code']} đang dùng cho {taken[spec['code']]}: chọn mã khác")
+        names = (f"{KINDS[spec['kind']].letter}{k}" for k in itertools.count(1))
+        return {**spec, "code": spec["code"] or next(n for n in names if n not in taken)}
+
     def save(self, spec: dict, file: tuple | None = None) -> dict:
         """Ghi khai báo sau khi đã dựng thử được mẫu. ``file``: (đuôi, dữ liệu) của bản vẽ CAD mới."""
-        spec = check(spec)
+        old = self.get(spec.get("id") or "") or {"code": "", "dock": {}}
+        spec = check({"dock": old["dock"], **spec, "code": spec.get("code") or old["code"]})
         spec["id"] = spec["id"] or uuid.uuid4().hex[:8]
         path = self._path(spec["id"])
         if path is None:
-            raise DeclarationError("Mã vật không hợp lệ")
+            raise DeclarationError("Tên file của vật không hợp lệ")
+        spec = self._with_code(spec)
         if file is None:
             build(spec, self._file(path, spec["kind"]))
         else:
@@ -466,7 +528,7 @@ class ObjectStore:
         return spec
 
     def save_scan(self, name: str, template: Template) -> dict:
-        spec = check({"id": uuid.uuid4().hex[:8], "name": name, "kind": "scan"})
+        spec = self._with_code(check({"id": uuid.uuid4().hex[:8], "name": name, "kind": "scan"}))
         path = self._path(spec["id"])
         template.save(path.with_suffix(".npz"))
         self._write(path, spec)

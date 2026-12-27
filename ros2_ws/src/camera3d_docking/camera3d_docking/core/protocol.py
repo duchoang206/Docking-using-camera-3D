@@ -7,6 +7,11 @@ giữa ``$`` và ``*``, hai chữ số hex:
     $ODOM,x_mm,y_mm,yaw_mrad*CS                                               robot -> máy tính
 
 ``ok`` = 0: không có tọa độ tin được, robot phải dừng.
+
+Ứng dụng web còn cho robot gọi vật theo mã rồi tự lái xe vào:
+
+    $CALL,P1*CS   hoặc $STOP*CS                                               robot -> máy tính
+    $TASK,mã,trạng_thái,độ_cao_nâng_mm*CS                                     máy tính -> robot
 """
 from __future__ import annotations
 
@@ -53,3 +58,23 @@ def decode_odom(text: str):
         return int(x) / 1000.0, int(y) / 1000.0, int(yaw) / 1000.0
     except (ValueError, KeyError, TypeError, UnicodeEncodeError):
         return None
+
+
+def decode_call(text: str) -> str | None:
+    """Robot gọi mã vật: $CALL,P1*CS hoặc {"dock": "P1"}. Chuỗi rỗng là bảo dừng ($STOP*CS, {"dock": ""}); None: dòng khác."""
+    text = text.strip()
+    try:
+        if text.startswith("{"):
+            code = json.loads(text)["dock"]
+            return None if code is None else str(code).strip().upper()
+        body = text[1:text.index("*")]
+        if text + "\n" != _frame(body):
+            return None
+        return "" if body == "STOP" else body[5:].strip().upper() if body.startswith("CALL,") else None
+    except (ValueError, KeyError, TypeError, UnicodeEncodeError):
+        return None
+
+
+def encode_task(code: str, state: str, lift_mm: int | None) -> str:
+    """Dòng $TASK: xe đang vào vật nào, tới đâu rồi, mặt nâng phải ở độ cao nào."""
+    return _frame(f"TASK,{code},{state},{lift_mm or 0}")

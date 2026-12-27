@@ -4,6 +4,8 @@ GET  /api/stream            trạng thái đẩy liên tục (Server-Sent Events
 GET  /api/state             trạng thái mới nhất
 GET  /api/pose              góc và tọa độ cho robot tự hỏi
 GET  /api/picture.png       ảnh độ sâu của khung mới nhất
+POST /api/dock              cho xe vào vật: {"code": "P1"}; dừng xe: {"stop": true}. Tốc độ v, w và trạng thái nằm trong
+                            /api/pose và trong gói gửi cho robot
 POST /api/check             đo kiểm bằng thước: left, right, side (mm) hoặc angle (độ), note; trả về khi đo đủ khung.
                             other = true: đặt vật khác vào, đạt khi không khung nào nhận ra
 GET  /api/checks            các lần đo kiểm; /api/checks.csv là bảng mở được bằng Excel
@@ -29,7 +31,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 import numpy as np
 
-from . import check, objects
+from . import check, dock, objects
 from .engine import SETTINGS
 from .objects import DeclarationError, Field
 
@@ -216,25 +218,37 @@ class Handler(BaseHTTPRequestHandler):
 
     def _upload(self, body, query, **_):
         """Bản vẽ CAD kèm khai báo trong đường dẫn; có ``id`` là thay bản vẽ của vật cũ."""
-        spec = {"id": query.get("id", ""), "name": query.get("name", ""), "kind": "mesh", "params": _mesh_params(query)}
-        return self.engine.save_object(spec, (query.get("suffix", "").lower(), body))
+        return self.engine.save_object(_mesh_spec(query), (query.get("suffix", "").lower(), body))
 
     def _preview_file(self, body, query, **_):
-        return view(objects.build_mesh(_mesh_params(query), query.get("suffix", "").lower(), body))
+        spec = objects.check(_mesh_spec(query))
+        return self._shown(spec, objects.build_mesh(spec["params"], query.get("suffix", "").lower(), body))
 
     def _delete(self, key, **_):
         self.engine.delete_object(key)
         return {}
 
+    def _shown(self, spec, model) -> dict:
+        """Vật, và xe dừng ở đâu khi vào vật đó."""
+        return {**view(model), "plan": self.engine.plan_for(spec, model).view(),
+                "robot": dock.shape(self.engine.settings["robot"])}
+
     def _preview(self, body, **_):
-        spec = _json(body)
-        return view(objects.build(spec, self.engine.store.file(spec.get("id", ""))))
+        spec = objects.check(_json(body))
+        return self._shown(spec, objects.build(spec, self.engine.store.file(spec["id"])))
 
     def _view(self, key, **_):
         spec = self.engine.store.get(key)
         if spec is None:
             raise HttpError(404, "Không có vật này")
-        return view(objects.build(spec, self.engine.store.file(key)))
+        return self._shown(spec, objects.build(spec, self.engine.store.file(key)))
+
+    def _dock(self, body, **_):
+        d = _json(body)
+        if d.get("stop"):
+            self.engine.halt()
+            return {}
+        return self.engine.dock(d.get("code"))
 
     def _select(self, body, **_):
         self.engine.select(str(_json(body).get("id", "")))
@@ -266,7 +280,8 @@ class Handler(BaseHTTPRequestHandler):
         from dataclasses import asdict
 
         return {"values": {k: self.engine.settings[k] for k in SETTINGS},
-                "fields": {k: [asdict(f) for f in v] for k, v in SETTINGS.items()}}
+                "fields": {k: [asdict(f) for f in v] for k, v in SETTINGS.items()},
+                "robots": [{"name": name, "values": values} for name, values in dock.ROBOTS]}
 
     def _change(self, body, **_):
         d = _json(body)
@@ -325,8 +340,13 @@ def _json(body: bytes) -> dict:
     return d
 
 
-def _mesh_params(query):
-    return {k: v for k, v in query.items() if k in ("unit", "up", "front", "lift")}
+def _mesh_spec(query) -> dict:
+    try:
+        way = json.loads(query.get("dock") or "{}")
+    except ValueError:
+        raise HttpError(400, "Cách xe vào phải là JSON") from None
+    return {"id": query.get("id", ""), "name": query.get("name", ""), "code": query.get("code", ""), "dock": way,
+            "kind": "mesh", "params": {k: v for k, v in query.items() if k in ("unit", "up", "front", "lift")}}
 
 
 def _image_size(query):
@@ -350,7 +370,7 @@ ROUTES = [
     ("DELETE", f"/api/objects/{KEY}", Handler._delete), ("POST", "/api/preview", Handler._preview),
     ("POST", "/api/preview/file", Handler._preview_file),
     ("POST", "/api/select", Handler._select), ("POST", "/api/zero", Handler._zero),
-    ("POST", "/api/check", Handler._check), ("GET", "/api/checks", lambda h, **_: h.engine.checks()),
+    ("POST", "/api/dock", Handler._dock), ("POST", "/api/check", Handler._check), ("GET", "/api/checks", lambda h, **_: h.engine.checks()),
     ("GET", r"/api/checks\.csv", Handler._checks_csv), ("DELETE", "/api/checks", Handler._remove_check),
     ("DELETE", f"/api/checks/{KEY}", Handler._remove_check), ("GET", r"/api/backup\.zip", Handler._backup),
     ("POST", "/api/scan", Handler._scan), ("GET", "/api/settings", Handler._settings),

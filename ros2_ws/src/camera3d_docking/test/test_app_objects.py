@@ -171,3 +171,64 @@ def test_outline_without_boxes_is_the_front_rectangle(tmp_path):
     model = ob.build({"kind": "scan", "params": {}}, tmp_path / "quet.npz")
     assert model.outline.shape == (4, 2, 3) and len(model.dots) > 100 and not model.boxes
     assert model.outline[..., 1].max() == pytest.approx(0.3, abs=0.01)
+
+
+# ------------------------------------------------------------------ mã vật và cách xe vào
+def test_every_object_gets_its_own_code(tmp_path):
+    store = ob.ObjectStore(tmp_path)
+    assert [o["code"] for o in store.all()] == ["P1"]
+    assert store.save({"name": "Pallet nhựa", "kind": "pallet"})["code"] == "P2"
+    assert store.save({"name": "Xe đẩy", "kind": "legs"})["code"] == "T1"
+    assert store.save({"name": "Thùng", "kind": "box"})["code"] == "V1"
+    assert store.find("t1")["name"] == "Xe đẩy" and store.find(" P2 ")["name"] == "Pallet nhựa"
+    assert store.find("P9") is None and store.find("") is None
+
+
+def test_code_can_be_chosen_but_not_shared(tmp_path):
+    store = ob.ObjectStore(tmp_path)
+    cart = store.save({"name": "Xe đẩy", "kind": "legs", "code": " xe-a "})
+    assert cart["code"] == "XE-A"
+    with pytest.raises(ob.DeclarationError, match="XE-A.*Xe đẩy"):
+        store.save({"name": "Khác", "kind": "box", "code": "xe-a"})
+    assert store.save({**cart, "name": "Xe đẩy to"})["code"] == "XE-A"        # chính nó thì được
+    for bad in ("P 1", "P,1", "P*", "PALLETDAI", "Đ1"):                        # mã đi trong dòng chữ qua cổng nối tiếp
+        with pytest.raises(ob.DeclarationError, match="Mã vật"):
+            store.save({"name": "x", "kind": "box", "code": bad})
+
+
+def test_objects_saved_by_the_previous_version_get_a_code_once(tmp_path):
+    folder = tmp_path / "objects"
+    folder.mkdir()
+    for k, kind in (("a1", "pallet"), ("b2", "legs"), ("c3", "pallet")):
+        (folder / f"{k}.json").write_text(json.dumps({"id": k, "name": k, "kind": kind, "params": {}}))
+    first = {o["id"]: o["code"] for o in ob.ObjectStore(tmp_path).all()}
+    assert sorted(first.values()) == ["P1", "P2", "T1"] and first["b2"] == "T1"
+    assert {o["id"]: o["code"] for o in ob.ObjectStore(tmp_path).all()} == first
+
+
+def test_way_in_follows_the_kind_until_it_is_chosen(tmp_path):
+    ways = {k: ob.check({"kind": k, "params": {"blocks": [{}]}})["dock"]["way"] for k in ob.KINDS}
+    assert (ways["pallet"], ways["legs"], ways["box"], ways["vdock"]) == ("fork", "under", "front", "front")
+    assert ob.describe()["legs"]["dock"][0]["default"] == "under"             # giao diện chọn sẵn đúng cách vào
+    store = ob.ObjectStore(tmp_path)
+    cart = store.save({"name": "Xe", "kind": "legs", "dock": {"way": "front", "gap": 120}})
+    assert cart["dock"]["way"] == "front" and cart["dock"]["gap"] == 120
+    again = store.save({k: v for k, v in cart.items() if k not in ("dock", "code")})
+    assert again["dock"] == cart["dock"] and again["code"] == cart["code"]    # không nói tới thì giữ như đã khai
+    with pytest.raises(ob.DeclarationError, match="còn cách"):
+        store.save({**cart, "dock": {"gap": -5}})
+
+
+def test_pallet_with_two_rows_of_feet_and_table_with_long_feet():
+    pallet = ob.build({"kind": "pallet", "params": {"foot_mid": 0}})
+    assert not [b for b in pallet.boxes if abs(b.center[1]) < 0.05 and b.center[2] < 0.09]    # giữa hai chân để trống
+    assert all(min(b.size) > 0 for b in pallet.boxes) and pallet.size == ob.build({"kind": "pallet"}).size
+    with pytest.raises(ob.DeclarationError, match="chân giữa"):
+        ob.build({"kind": "pallet", "params": {"foot_mid": 5}})
+    for top in ("across", "solid"):
+        boxes = ob.build({"kind": "pallet", "params": {"foot_mid": 0, "top": top}}).boxes
+        assert all(min(b.size) > 0 for b in boxes)
+    table = ob.build({"kind": "legs", "params": {"leg": 40, "leg_depth": 120}})
+    feet = [b for b in table.boxes if b.size[1] == pytest.approx(0.04)]
+    assert len(feet) == 4 and all(b.size[0] == pytest.approx(0.12) for b in feet)
+    assert min(b.center[0] - b.size[0] / 2 for b in feet) == pytest.approx(0.0)

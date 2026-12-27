@@ -36,9 +36,9 @@ def simulate(template, law: str = "pid", scene: str = "clean", obj=(1.8, 0.0, 0.
              latency: float = 0.1, motor_lag: float = 0.15, wheel_error: float = 0.01,
              odom_drift_deg_m: float = 0.5, cam_yaw_error_deg: float = 0.0,
              cam_mount=(0.25, 0.30, 10.0), seed: int = 0, fsm_params=None, pid_params=None,
-             timeout: float = 90.0, lidar: str | None = None) -> SimResult:
+             timeout: float = 90.0, lidar: str | None = None, boxes=None) -> SimResult:
     """Chạy một lần docking. ``obj``/``start``: (x, y, yaw rad) của vật và robot trong world;
-    ``cam_mount``: camera ở (x m, cao m, chúc xuống °). ``lidar``: dùng loại lidar này thay cho camera, ở chỗ gắn của
+    ``cam_mount``: camera ở (x m, cao m, chúc xuống °). ``boxes``: hình khối của vật, bỏ trống là pallet EUR. ``lidar``: dùng loại lidar này thay cho camera, ở chỗ gắn của
     ``cameras.lidar.MOUNTS``; vòng quét bị méo theo đường robot thật sự chạy."""
     from dataclasses import replace
 
@@ -55,11 +55,11 @@ def simulate(template, law: str = "pid", scene: str = "clean", obj=(1.8, 0.0, 0.
 
     rng = np.random.default_rng(seed)
     if lidar:
-        cam = SyntheticLidar(lidar, obj[0], obj[1], math.degrees(obj[2]), scene=scene, seed=seed)
+        cam = SyntheticLidar(lidar, obj[0], obj[1], math.degrees(obj[2]), scene=scene, seed=seed, boxes=boxes)
         pipe = LidarPipeline(template, cam.model, replace(cam.mount, yaw_deg=cam_yaw_error_deg), goal=goal)
         cam_fps, truth = 10.0, OdomBuffer()
     else:
-        cam = SyntheticCamera(obj[0], obj[1], math.degrees(obj[2]), scene=scene, seed=seed, mount=cam_mount)
+        cam = SyntheticCamera(obj[0], obj[1], math.degrees(obj[2]), scene=scene, seed=seed, mount=cam_mount, boxes=boxes)
         pipe = DockingPipeline(template, Mount(cam.cam_x, 0.0, cam.cam_h, 0.0, math.degrees(cam.cam_pitch),
                                                cam_yaw_error_deg), goal)
     fsm = DockingFSM(params=fsm_params or FsmParams(),

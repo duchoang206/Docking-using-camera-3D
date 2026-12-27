@@ -12,6 +12,7 @@ import threading
 import time
 import zipfile
 from pathlib import Path
+from urllib.parse import urlencode
 
 import numpy as np
 import pytest
@@ -143,6 +144,22 @@ def test_cad_file_upload(app):
     assert status == 400 and "CAD" in json.loads(data)["error"]
 
 
+def test_cad_file_keeps_its_code_and_docking_way(app):
+    from test_app_objects import box_mesh
+
+    V, F = box_mesh(500, 700, 300)
+    obj = ("".join(f"v {x} {y} {z}\n" for x, y, z in V) + "".join(f"f {a+1} {b+1} {c+1}\n" for a, b, c in F)).encode()
+    octet = {"Content-Type": "application/octet-stream"}
+    q = urlencode({"suffix": ".obj", "name": "Xe", "code": "x7", "dock": json.dumps({"way": "under", "offset": 40})})
+    status, _, data = app.raw("POST", f"/api/preview/file?{q}", obj, octet)
+    assert status == 200 and json.loads(data)["plan"]["way"] == "under"
+    status, _, data = app.raw("POST", f"/api/objects/file?{q}", obj, octet)
+    saved = json.loads(data)
+    assert status == 200 and saved["code"] == "X7" and saved["dock"]["offset"] == 40
+    status, _, data = app.raw("POST", "/api/preview/file?suffix=.obj&dock=%7B", obj, octet)
+    assert status == 400 and json.loads(data)["error"]
+
+
 def test_cad_file_can_be_seen_before_saving(app):
     """Chọn nhầm trục thì thấy ngay trên hình, chưa lưu gì."""
     from test_app_objects import box_mesh
@@ -204,6 +221,46 @@ def test_everything_measured_leaves_in_one_file(app, tmp_path):
         assert {"do-kiem.json", "settings.json", "objects/pallet-eur.json", f"do-kiem/{row['id']}.npz"} <= set(z.namelist())
         z.extractall(tmp_path / "may-khac")
     assert Engine(tmp_path / "may-khac", pace=False).checks()["rows"] == [row]
+
+
+def test_robot_is_sent_into_an_object_and_stopped(app):
+    for _ in range(2):
+        app.engine.step()
+    assert app("GET", "/api/state")[1]["plan"]["blocked"] == ""
+    status, plan = app("POST", "/api/dock", {"code": "p1"})
+    assert status == 200 and plan["way"] == "fork" and plan["goal_mm"] == -350
+    app.engine.step()
+    assert app("GET", "/api/state")[1]["dock"]["running"] and "v" in app("GET", "/api/pose")[1]
+    assert app("POST", "/api/dock", {"stop": True}) == (200, {})
+    app.engine.step()
+    pose = app("GET", "/api/pose")[1]
+    assert pose["v"] == pose["w"] == 0.0 and pose["dock"]["state"] == "IDLE" and not pose["dock"]["running"]
+    for bad in ({"code": "Z9"}, {}, {"code": 5}, {"code": None}):
+        status, out = app("POST", "/api/dock", bad)
+        assert status == 400 and "mã" in out["error"].lower()
+
+
+def test_preview_tells_where_the_robot_stops(app):
+    spec = {"kind": "pallet", "params": {}, "dock": {"way": "fork", "gap": 80}}
+    status, out = app("POST", "/api/preview", spec)
+    assert status == 200 and out["plan"]["goal_mm"] == -380 and out["plan"]["problems"] == [] and out["size_mm"]
+    body, left, right = out["robot"]
+    assert body == [-500, -350, 300, 350] and left[0] == 300 and left[2] == 1450 and left[1] == -right[3] == 110
+    assert app("GET", "/api/objects/pallet-eur/view")[1]["plan"]["goal_mm"] == -350
+    app("POST", "/api/settings", {"section": "robot", "values": {"forks": False}})
+    out = app("POST", "/api/preview", spec)[1]
+    assert "càng" in out["plan"]["problems"][0] and len(out["robot"]) == 1
+    for wrong in ([], "fork", {"way": "bay"}, {"gap": "xa"}):
+        status, out = app("POST", "/api/preview", {**spec, "dock": wrong})
+        assert status == (200 if not isinstance(wrong, dict) else 400), (wrong, out)
+
+
+def test_settings_page_offers_common_robots(app):
+    robots = app("GET", "/api/settings")[1]["robots"]
+    assert len(robots) >= 2
+    for r in robots:
+        status, out = app("POST", "/api/settings", {"section": "robot", "values": r["values"]})
+        assert status == 200 and out["values"]["ready"] is False, r["name"]           # số mẫu, chưa phải số của xe thật
 
 
 def test_pose_for_robots(app):

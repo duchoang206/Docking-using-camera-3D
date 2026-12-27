@@ -208,15 +208,15 @@ def test_docker_on_windows_waits_for_frames_sent_in(tmp_path, kind):
 
 def test_settings_are_checked_and_remembered(tmp_path):
     e = Engine(tmp_path, pace=False)
-    e.update("output", {"stop": 420, "udp": "127.0.0.1:5005"})
-    assert Engine(tmp_path, pace=False).settings["output"]["stop"] == 420
+    e.update("output", {"baud": 57600, "udp": "127.0.0.1:5005"})
+    assert Engine(tmp_path, pace=False).settings["output"]["baud"] == 57600
     for section, values, word in (("mount", {"height": "cao"}, "Độ cao"), ("output", {"udp": "abc"}, "UDP"),
                                   ("camera", {"kind": "tivi"}, "camera"), ("linh tinh", {}, "cài đặt")):
         with pytest.raises(DeclarationError, match=word):
             e.update(section, values)
     assert e.settings["output"]["udp"] == "127.0.0.1:5005"                # giá trị sai không ghi đè
     (tmp_path / "settings.json").write_text("{hong", encoding="utf-8")
-    assert Engine(tmp_path, pace=False).settings["output"]["stop"] == 350  # file hỏng: về mặc định
+    assert Engine(tmp_path, pace=False).settings["output"]["baud"] == 115200  # file hỏng: về mặc định
 
 
 def test_robot_gets_every_result_and_a_stop_when_measuring_fails(tmp_path):
@@ -233,7 +233,8 @@ def test_robot_gets_every_result_and_a_stop_when_measuring_fails(tmp_path):
                 return out
 
     e = engine(tmp_path)
-    e.update("output", {"udp": f"127.0.0.1:{rx.getsockname()[1]}", "stop": 400})
+    e.update("output", {"udp": f"127.0.0.1:{rx.getsockname()[1]}"})
+    e.save_object({**e.store.find("P1"), "dock": {"gap": 100}})             # tâm xe dừng cách mặt vật 300 + 100 mm
     run(e, 3)
     first, *_, m = received()
     assert first["ok"] is False                                           # đang dựng mẫu: chưa được chạy
@@ -477,7 +478,7 @@ def test_checks_whose_pictures_are_gone_are_skipped_when_scoring_again(tmp_path)
 
 
 def test_changing_the_robot_output_does_not_disturb_a_check(tmp_path):
-    e = hooked(engine(tmp_path), lambda k: e.update("output", {"stop": 400}) and None if k == 3 else None)
+    e = hooked(engine(tmp_path), lambda k: e.update("output", {"baud": 57600}) and None if k == 3 else None)
     assert e.check({}, frames=8)["frames"] == 8
 
 
