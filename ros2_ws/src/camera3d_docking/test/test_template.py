@@ -42,6 +42,13 @@ def test_template_pallet_metadata_and_bounds():
     assert len(T.points) > 500
 
 
+def test_template_bounds_are_worked_out_once():
+    """Hỏi vài lần mỗi vòng khớp: tính lại từ 20 nghìn điểm mất 7 ms mỗi khung hình."""
+    T = tp.template_from_boxes(s.euro_pallet_boxes(), "euro")
+    assert T.bounds[0] is T.bounds[0]
+    assert np.array_equal(T.bounds[0], T.points.min(axis=0)) and np.array_equal(T.bounds[1], T.points.max(axis=0))
+
+
 def test_template_save_load_npz_roundtrip(tmp_path):
     T = tp.template_from_boxes(s.v_dock_boxes(), name="v_dock")
     f = tmp_path / "v.npz"

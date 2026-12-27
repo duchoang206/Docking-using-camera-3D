@@ -41,7 +41,9 @@ class DepthFrame:
 
     def view(self, T_base_optical) -> "View":
         """Khung hình này nhìn được từ đâu tới đâu, khi camera gắn ở ``T_base_optical``."""
-        return View(np.asarray(T_base_optical, dtype=float), self.rays.min(axis=(0, 1)), self.rays.max(axis=(0, 1)))
+        r = self.rays
+        rim = np.concatenate([r[0], r[-1], r[:, 0], r[:, -1]])      # tia xa nhất luôn nằm ở viền ảnh, dù ống kính méo
+        return View(np.asarray(T_base_optical, dtype=float), rim.min(axis=0), rim.max(axis=0))
 
     def cloud(self, stride: int = 1, min_range: float = 0.15, max_range: float = 6.0) -> np.ndarray:
         """Đám mây organized (H', W', 3) float32 trong frame quang học; NaN = không đo được."""

@@ -54,7 +54,10 @@ class Template:
 
     @property
     def bounds(self):
-        return self.points.min(axis=0), self.points.max(axis=0)
+        """(góc nhỏ nhất, góc lớn nhất) của hộp bao, tính một lần rồi dùng lại."""
+        if getattr(self, "_bounds", None) is None:
+            self._bounds = self.points.min(axis=0), self.points.max(axis=0)
+        return self._bounds
 
     def kdtree(self):
         """KD-tree (scipy cKDTree) trên các điểm template, tạo một lần rồi dùng lại."""

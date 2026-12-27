@@ -15,6 +15,24 @@ def test_finite_points_drops_nan_inf():
     assert c.finite_points(P).shape == (2, 3)
 
 
+def test_finite_points_catches_bad_values_in_any_column():
+    bad = [[b if i == k else 1.0 for i in range(3)] for b in (np.nan, np.inf, -np.inf) for k in range(3)]
+    P = np.array([[1, 2, 3], *bad, [np.inf, -np.inf, 0], [1e30, 1e30, 1e30], [4, 5, 6]])
+    for dtype in (np.float32, np.float64):
+        assert np.array_equal(c.finite_points(P.astype(dtype)), P[[0, 11, 12]].astype(dtype))
+
+
+def test_finite_points_does_not_copy_a_clean_cloud():
+    """Mỗi khung hình hàm này được gọi vài lần trên cùng đám mây 60 nghìn điểm đã lọc rồi."""
+    P = _grid(10)
+    assert c.finite_points(P) is P
+
+
+def test_crop_box_mask_includes_the_border_and_drops_nan():
+    P = np.array([[0, -1, 2], [1, 1, 5], [0.5, 0, 1.9], [0.5, 1.1, 3], [np.nan, 0, 3]], np.float32)
+    assert c.crop_box_mask(P, (0, -1, 2), (1, 1, 5)).tolist() == [True, True, False, False, False]
+
+
 def test_crop_box_mask():
     P = np.array([[0.5, 0, 0], [2, 0, 0], [0.5, 0, 3]], float)
     assert c.crop_box_mask(P, (0, -1, -1), (1, 1, 1)).tolist() == [True, False, False]

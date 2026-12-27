@@ -39,6 +39,13 @@ def test_pixel_rays_undo_lens_distortion():
     assert np.abs(plain - np.dstack([x, y])).max() > 0.01   # bỏ qua méo thì sai > 1 cm ở 1 m
 
 
+@pytest.mark.parametrize("dist", [(), (0.45, 0.03, 1e-3, -8e-4, 0.002, 0.80, 0.10, 0.01), (-0.12, 0.02, 1e-3, 1e-3)])
+def test_view_knows_the_limits_of_the_whole_picture(dist):
+    rays = dp.pixel_rays(320, 288, 252.0, 252.0, 160.3, 144.8, dist)
+    v = dp.DepthFrame(np.zeros((288, 320), np.float32), rays, 0.0).view(np.eye(4))
+    assert np.array_equal(v.lo, rays.min(axis=(0, 1))) and np.array_equal(v.hi, rays.max(axis=(0, 1)))
+
+
 def test_synthetic_and_replay_cameras_give_same_cloud(tmp_path):
     with SyntheticCamera(frames=3, seed=1) as cam:
         frames = list(cam)
