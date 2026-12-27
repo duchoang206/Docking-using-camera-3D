@@ -33,7 +33,7 @@
     <p class="advice" id="advice" role="status"></p>
     <figure class="plan">
       <svg id="plan" role="img" aria-label="Vị trí xe và vật nhìn từ trên xuống"></svg>
-      <figcaption>Nhìn từ trên xuống. Kim cam chỉ hướng xe cần quay tới.</figcaption>
+      <figcaption id="plan-what"></figcaption>
     </figure>
   </section>
 
@@ -59,10 +59,16 @@
         <p class="hint" id="zero-hint">Bấm khi xe đang đứng thẳng và đúng tâm vật, để bù phần lắp lệch trên xe.</p>
       </div>
     </div>
+    <section class="dock" id="dock" aria-labelledby="dock-title" hidden>
+      <div><h2 id="dock-title"></h2><p class="hint" id="dock-how"></p></div>
+      <div class="actions"><button class="button primary" id="dock-go" type="button"></button>
+        <button class="button" id="dock-out" type="button">Đưa xe ra chỗ cũ</button></div>
+      <p class="said" id="dock-said" role="status"></p>
+    </section>
     <form class="demo" id="demo" hidden>
       <header>
         <h2 id="demo-title"></h2>
-        <p class="hint">Kéo để đổi vị trí thật của vật rồi so với số đo được.</p>
+        <p class="hint" id="demo-how"></p>
         <button class="button" type="button" id="stop-demo">Chuyển sang thiết bị thật</button>
       </header>
       <div class="sliders" id="sliders"></div>
@@ -84,9 +90,17 @@
       <div class="fields">
         <p class="hint" id="kind-hint"></p>
         <div id="presets" class="chips"></div>
-        <label class="field wide"><span>Tên vật</span><input id="name" maxlength="80" autocomplete="off"></label>
+        <div class="named">
+          <label class="field"><span>Tên vật</span><input id="name" maxlength="80" autocomplete="off"></label>
+          <label class="field" id="code-box"><span>Mã vật</span><input id="code" maxlength="8" autocomplete="off" spellcheck="false" aria-describedby="code-hint">
+            <span class="hint" id="code-hint">robot gọi vật bằng mã này</span></label>
+        </div>
         <div id="fields" class="grid"></div>
         <details id="more"><summary>Kích thước chi tiết</summary><div id="more-fields" class="grid"></div></details>
+        <fieldset class="way" id="way"><legend>Xe vào vật thế nào?</legend>
+          <div id="way-fields" class="grid"></div>
+          <details><summary>Chi tiết cách vào</summary><div id="way-more" class="grid"></div></details>
+        </fieldset>
         <p class="error" id="editor-error" role="alert"></p>
         <div class="actions">
           <button class="button primary" id="save-measure">Lưu và đo</button>
@@ -101,6 +115,12 @@
       <figure class="solid">
         <div class="stage" id="stage"><canvas id="solid" role="img" aria-label="Hình khối của vật đang khai báo"></canvas><svg id="dims" aria-hidden="true"></svg></div>
         <figcaption>Phần màu cam là mặt trước, quay về phía xe. Kéo để xoay hình.</figcaption>
+        <div class="enter" id="enter-box">
+          <h3>Xe dừng ở đây</h3>
+          <svg id="enter" role="img" aria-label="Xe ở chỗ dừng, nhìn từ trên xuống, bên cạnh vật"></svg>
+          <ul id="enter-facts"></ul>
+          <p class="hint">Vẽ theo số đo xe trong <a href="#caidat">Cài đặt</a>.</p>
+        </div>
       </figure>
     </div>
   </form>
@@ -187,8 +207,19 @@
       <span class="hint">Đưa độ xoay và độ lệch ngang về 0.</span></p>
   </section>
   <section>
-    <h2>Gửi kết quả cho robot</h2>
-    <p class="hint">Mỗi lần đo gửi một gói. Robot cũng có thể tự hỏi ở <code>/api/pose</code>.</p>
+    <h2>Xe</h2>
+    <p class="hint">Cần khi muốn ứng dụng tự lái xe vào vật. Chỉ đo góc thì bỏ qua phần này.</p>
+    <div class="chips" id="robots"></div>
+    <div class="vehicle">
+      <div class="grid" data-section="robot"></div>
+      <figure><svg id="car" role="img" aria-label="Xe nhìn từ trên xuống, có ghi kích thước"></svg>
+        <figcaption>Nhìn từ trên xuống, phía vào vật ở bên phải. Dấu cộng là tâm xe, chấm tròn là camera.</figcaption></figure>
+    </div>
+  </section>
+  <section>
+    <h2>Nối với robot</h2>
+    <p class="hint">Mỗi lần đo gửi một gói. Robot cũng có thể tự hỏi ở <code>/api/pose</code>. Muốn vào vật thì robot gửi
+      <code>{"dock": "P1"}</code> tới cổng nhận odometry, hoặc gọi <code>POST /api/dock</code>.</p>
     <div class="grid" data-section="output"></div>
     <pre id="sample" aria-label="Gói dữ liệu mới nhất"></pre>
   </section>

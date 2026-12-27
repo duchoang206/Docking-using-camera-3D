@@ -67,6 +67,16 @@ class Template:
             self._kdtree = cKDTree(self.points)
         return self._kdtree
 
+    def nearest_grid(self, resolution: float, margin: float):
+        """Lưới tra điểm gần nhất, dựng một lần rồi dùng lại: vật to mất tới 3 s, trong lúc đó không đo được."""
+        cache = self.__dict__.setdefault("_grid_cache", {})
+        key = round(float(resolution), 6), round(float(margin), 6)
+        if key not in cache:
+            from .registration import NearestTemplateGrid
+
+            cache[key] = NearestTemplateGrid(self.points, resolution, margin=margin)
+        return cache[key]
+
     def facing_mask(self, cam_pos_obj, min_cos: float = 0.0) -> np.ndarray:
         """Điểm có pháp tuyến quay về phía camera (frame vật) với cos(góc tới) > min_cos.
 

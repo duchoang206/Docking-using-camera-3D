@@ -1,5 +1,6 @@
 // Màn hình khai báo vật: chọn loại, nhập kích thước, xem hình khối ngay, lưu và đo.
-import { $, api, el, field, number, svg } from "./util.js";
+import { $, api, el, field, number, relate, svg } from "./util.js";
+import { describePlan, drawEnter } from "./enter.js";
 import { Solid } from "./solid.js";
 
 const ICONS = {                                              // hình nhìn từ phía trước
@@ -13,7 +14,7 @@ const ICONS = {                                              // hình nhìn từ
   scan: "M4 9V4h5M19 4h5v5M24 19v5h-5M9 24H4v-5M4 14h20",
 };
 const SCAN_HOW = "Đặt vật ngay trước camera, cách 1 đến 2 m, mặt phẳng nhất quay về phía camera. Để trống 10 cm xung quanh và phải nhìn thấy mặt sàn.";
-let kinds = null, solid = null, spec = null, inputs = [], asked = 0, opened = 0;
+let kinds = null, solid = null, spec = null, inputs = [], ways = [], shown = null, asked = 0, opened = 0;
 
 export const listObjects = () => api("GET", "objects");
 
@@ -28,7 +29,7 @@ export async function openEditor(key) {
     if (!key || (key !== "moi" && !known)) { location.replace("#vat/" + (objects[0] ? objects[0].id : "moi")); return; }
     $("objects").replaceChildren(...objects.map((o) => {
       const size = o.size_mm ? o.size_mm.map((v) => number(v)).join(" × ") + " mm" : o.title;
-      const a = el("a", { href: "#vat/" + o.id, textContent: o.name }, el("small", { textContent: size }));
+      const a = el("a", { href: "#vat/" + o.id, textContent: o.name }, el("small", { textContent: `${o.code} · ${size}` }));
       if (o.id === key) a.setAttribute("aria-current", "true");
       return el("li", {}, a);
     }));
@@ -36,7 +37,8 @@ export async function openEditor(key) {
     $("editor-title").textContent = known ? "Sửa vật" : "Khai báo vật mới";
     $("remove").hidden = !known || objects.length < 2;
     $("kinds").hidden = !!known;
-    spec = known ? { id: known.id, name: known.name, kind: known.kind, params: { ...known.params } } : { id: "", name: "", kind: "pallet", params: {} };
+    spec = known ? { id: known.id, name: known.name, kind: known.kind, code: known.code, params: { ...known.params }, dock: { ...known.dock } }
+      : { id: "", name: "", kind: "pallet", code: "", params: {}, dock: {} };
     if (!known) fillKinds();
     fillFields();
   } catch (ex) { if (turn === opened) fail(ex); } finally { if (turn === opened) $("editor").inert = false; }
@@ -47,7 +49,7 @@ const fail = (ex) => { $("editor-error").textContent = ex ? ex.message : ""; };
 function fillKinds() {
   $("kinds").replaceChildren($("kinds").firstElementChild, ...Object.entries(kinds).map(([key, k]) => {
     const radio = el("input", { type: "radio", name: "kind", value: key, checked: key === spec.kind });
-    radio.addEventListener("change", () => { spec.kind = key; spec.params = {}; spec.file = null; fillFields(); });
+    radio.addEventListener("change", () => { spec.kind = key; spec.params = {}; spec.dock = {}; spec.file = null; fillFields(); });
     return el("label", {}, radio, svg("svg", { viewBox: "0 0 28 28", "aria-hidden": "true" }, svg("path", { d: ICONS[key] })), el("span", { textContent: k.title }));
   }));
 }
@@ -58,6 +60,8 @@ function fillFields() {
   $("kind-hint").textContent = spec.kind === "scan" && spec.id ? "Vật đã quét. Xem hình và kích thước bên cạnh có đúng không rồi bấm Lưu và đo." : kind.hint;
   $("name").value = spec.name;
   $("name").placeholder = kind.title;
+  $("code").value = spec.code;
+  $("code").placeholder = "tự đặt";
   const change = (key) => (value) => { spec.params[key] = value; preview(); };
   const make = (f) => field(f, spec.params[f.key] ?? f.default, change(f.key));
   inputs = kind.fields.map(make);
@@ -72,6 +76,11 @@ function fillFields() {
   if (spec.kind === "blocks") fillBlocks(kind.block);
   if (spec.kind === "mesh") $("fields").prepend(fileField());
   if (scan) $("fields").append(el("p", { className: "hint wide", textContent: SCAN_HOW }));
+  ways = kind.dock.map((f) => field(f, spec.dock[f.key] ?? f.default, (v) => { spec.dock[f.key] = v; relate(ways); preview(); }));
+  $("way-fields").replaceChildren(...ways.filter((i) => !i.spec.advanced));
+  $("way-more").replaceChildren(...ways.filter((i) => i.spec.advanced));
+  relate(ways);
+  $("way").hidden = $("code-box").hidden = scan;             // quét xong mới khai được
   $("scan").hidden = !scan;
   $("save").hidden = scan;
   $("save-measure").textContent = scan ? "Quét vật" : "Lưu và đo";
@@ -105,7 +114,8 @@ function fileField() {
 
 // Bản vẽ CAD gửi nguyên file, phần khai báo nằm trong đường dẫn.
 async function send(path, more = {}) {
-  const q = new URLSearchParams({ ...more, suffix: spec.file.name.match(/\.\w+$/)?.[0] ?? "", ...Object.fromEntries(inputs.map((i) => [i.spec.key, i.read()])) });
+  const q = new URLSearchParams({ ...more, code: spec.code, dock: JSON.stringify(spec.dock), suffix: spec.file.name.match(/\.\w+$/)?.[0] ?? "",
+    ...Object.fromEntries(inputs.map((i) => [i.spec.key, i.read()])) });
   let r;
   try {
     r = await fetch(`/api/${path}?${q}`, { method: "POST", body: spec.file, headers: { "Content-Type": "application/octet-stream" } });
@@ -126,11 +136,18 @@ function preview() {
   timer = setTimeout(async () => {
     const turn = asked;
     try {
-      const view = await (spec.file ? send("preview/file") : api("POST", "preview", { id: spec.id, kind: spec.kind, params: spec.params }));
-      if (turn === asked) { fail(); solid.show(view); }
+      const view = await (spec.file ? send("preview/file") : api("POST", "preview", { id: spec.id, kind: spec.kind, params: spec.params, dock: spec.dock }));
+      if (turn === asked) { fail(); solid.show(view); showPlan(shown = view); }
     } catch (ex) { if (turn === asked) fail(ex); }
   }, 150);
 }
+
+function showPlan(view) {
+  const p = view.plan, line = (className) => (textContent) => el("li", { className, textContent });
+  drawEnter($("enter"), view);
+  $("enter-facts").replaceChildren(...p.problems.map(line("bad")), ...p.notes.map(line("warn")), ...(p.problems.length ? [] : describePlan(p).map(line(""))));
+}
+addEventListener("resize", () => { if (shown && $("enter").clientWidth) showPlan(shown); });
 
 async function save() {
   const name = $("name").value;
@@ -139,7 +156,7 @@ async function save() {
     if (!spec.file) throw new Error("Chọn file STL hoặc OBJ trước");
     return send("objects/file", { id: spec.id, name });
   }
-  return api("POST", "objects", { id: spec.id, name, kind: spec.kind, params: spec.params });
+  return api("POST", "objects", { id: spec.id, name, code: spec.code, kind: spec.kind, params: spec.params, dock: spec.dock });
 }
 
 async function submit(measure) {
@@ -162,6 +179,7 @@ async function submit(measure) {
 $("editor").addEventListener("submit", (e) => { e.preventDefault(); submit(true); });
 $("save").addEventListener("click", () => submit(false));
 $("name").addEventListener("input", (e) => { spec.name = e.target.value; });
+$("code").addEventListener("input", (e) => { spec.code = e.target.value; });
 $("remove").addEventListener("click", async () => {
   if (!confirm(`Xóa "${spec.name}"? Không lấy lại được.`)) return;
   try { await api("DELETE", "objects/" + spec.id); location.hash = "#vat"; } catch (ex) { fail(ex); }

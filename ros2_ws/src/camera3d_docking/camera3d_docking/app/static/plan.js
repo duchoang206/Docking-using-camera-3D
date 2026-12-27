@@ -18,10 +18,11 @@ function fit(top) {
 }
 
 export function drawPlan(root, state) {
-  const { pose, top } = state;
+  const { pose, top, dock } = state;
+  const inside = dock && (dock.running || dock.state === "DOCKED") && state.robot.length;       // xe đang vào vật: vẽ xe đúng cỡ, bỏ thước đo góc
   if (top) fit(top);
   const box = root.getBoundingClientRect();
-  const height = 1.2 * reach, width = height * box.width / Math.max(box.height, 1);
+  const height = reach + Math.max(0.2 * reach, ...(inside ? state.robot.map(([x]) => 100 - x) : [])), width = height * box.width / Math.max(box.height, 1);
   root.setAttribute("viewBox", `${-width / 2} ${-reach} ${width} ${height}`);
   const mm = height / Math.max(box.height, 1);                                  // 1 px trên màn hình bằng bao nhiêu mm
   const label = (text, [x, y], cls = "", size = 14, anchor = "middle") => {
@@ -35,6 +36,16 @@ export function drawPlan(root, state) {
     let d = "";
     for (let k = 0; k < top.points.length; k += 2) d += `M${-top.points[k + 1]} ${-top.points[k]}h0`;
     out.push(svg("path", { class: "cloud", d, "stroke-width": 3 * mm }));
+  }
+  if (inside) {
+    if (top && top.object.length) {
+      const corners = top.object.map(([x, y]) => P(x, y));
+      out.push(svg("polygon", { class: "body", points: corners.join(" ") }), line("face", corners[0], corners[1]));
+    }
+    for (const [x1, y1, x2, y2] of state.robot) out.push(svg("rect", { class: "robot real", x: -y2, y: -x2, width: y2 - y1, height: x2 - x1 }));
+    if (top) out.push(svg("circle", { class: "eye", cx: -top.camera[1], cy: -top.camera[0], r: 4 * mm }));
+    root.replaceChildren(...out);
+    return;
   }
   const r = 0.3 * reach;
   // Thân xe chỉ để dễ hình dung, vẽ lùi sau camera; cỡ không đổi trên màn hình.

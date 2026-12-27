@@ -47,6 +47,13 @@ def test_estimator_detects_pallet_from_scratch(est):
     assert det.mode == "search" and det.cov_xyyaw.shape == (3, 3)
 
 
+def test_second_estimator_for_the_same_object_starts_at_once(tpl):
+    """Lưới tra cứu của vật to dựng mất gần 3 s: dựng lại mỗi lần dừng xe hay đổi cài đặt là ngừng đo từng ấy lâu."""
+    first = e.DockPoseEstimator(tpl)
+    assert e.DockPoseEstimator(tpl).nn is first.nn
+    assert e.DockPoseEstimator(tpl, e.EstimatorParams(nn_resolution=0.03)).nn is not first.nn
+
+
 def test_estimator_tracking_with_prior(est):
     est.reset()
     sc = _render([(PALLET, 1.5, 0.0, np.radians(5.0))], seed=1)

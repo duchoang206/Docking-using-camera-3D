@@ -61,3 +61,11 @@ export function field(f, value, onchange) {
   if (f.hint) box.append(el("span", { className: "hint", textContent: f.hint }));
   return Object.assign(box, { read, input, spec: f });
 }
+
+// Ô có điều kiện chỉ hiện khi ô kia đang mang một trong các giá trị đó: spec.when = [khóa ô kia, [giá trị, ...]].
+export function relate(rows) {
+  for (const r of rows) {
+    const [key, values] = r.spec.when ?? [];
+    if (key) r.hidden = !values.includes(rows.find((q) => q.spec.key === key).read());
+  }
+}

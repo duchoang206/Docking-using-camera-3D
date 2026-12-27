@@ -158,6 +158,25 @@ def drive(run, plan, x, y, yaw, seconds=120.0, odom=(0.0, 0.0, 0.0)):
     return x, y, yaw
 
 
+def test_sample_robots_fit_the_sample_objects():
+    """Bấm mẫu có sẵn là chạy thử được ngay, không phải sửa số nào."""
+    fork, low, plain = (dict(values) for _, values in dock.ROBOTS)
+    for name, params in objects.KINDS["pallet"].presets:
+        p = plan({"kind": "pallet", "params": params}, fork)
+        assert not p.problems and p.clear > 0.02, (name, p.problems, p.clear)
+    carts = [params for name, params in objects.KINDS["legs"].presets if "chui gầm" in name]
+    assert carts and not any(plan({"kind": "legs", "params": params}, low).problems for params in carts)
+    for name, params in objects.KINDS["box"].presets:
+        assert not plan({"kind": "box", "params": params}, plain).problems, name
+
+
+def test_plan_tells_which_height_goes_into_the_object():
+    """Trang vẽ đậm những phần của vật nằm ngang tầm với càng, hoặc với thân xe chui gầm."""
+    assert plan(PALLET).view()["band_mm"] == [40, 85]             # càng dày 45, mặt trên ở 85
+    assert plan(CART, robot(**LOW_CAR)).view()["band_mm"] == [0, 250]
+    assert plan(CRATE, robot(forks=False)).view()["band_mm"] == [0, 1200]
+
+
 def test_run_drives_to_the_stop_and_then_asks_to_lift():
     p, car = plan(PALLET), robot()
     run = dock.Run({"code": "P1", "name": "Pallet"}, p, car)

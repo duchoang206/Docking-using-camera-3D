@@ -323,9 +323,12 @@ def _placed(P, pose):
 # --------------------------------------------------------------------------- bộ nhận dạng cho lidar
 def facing_robot(template: Template) -> Template:
     """Bỏ các mặt quay lưng về robot: không bao giờ thấy được, mà chân xe đẩy dày 5 cm thì điểm mặt trước với nhiễu
-    lidar rất dễ khớp nhầm sang mặt sau."""
-    seen = template.normals[:, 0] < 0.7
-    return Template(template.points[seen], template.normals[seen], name=template.name, meta=dict(template.meta))
+    lidar rất dễ khớp nhầm sang mặt sau. Giữ cùng mẫu gốc để những gì đã tính cho nó dùng lại được."""
+    if getattr(template, "_facing", None) is None:
+        seen = template.normals[:, 0] < 0.7
+        template._facing = Template(template.points[seen], template.normals[seen], name=template.name,
+                                    meta=dict(template.meta))
+    return template._facing
 
 
 def slice_at(template: Template, z: float, z_out: float | None = None, half: float = 0.012) -> Template:

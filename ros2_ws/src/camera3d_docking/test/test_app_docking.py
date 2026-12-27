@@ -87,6 +87,20 @@ def test_robot_that_backs_in_under_a_cart(tmp_path):
     assert first["object"][0] < -1.0 and first["goal"][0] < -1.5 and abs(first["goal"][2]) < 0.3       # vật ở sau lưng xe
 
 
+def test_virtual_car_can_be_taken_back_out(tmp_path):
+    b = Bench(tmp_path)
+    b.step(2)
+    b.e.dock("P1")
+    b.step(40)
+    d = b.e.state()["dock"]
+    assert d["v"] > 0.1 and d["remaining_mm"] < 2000 and b.where()[0] > -2.4
+    b.e.update("demo", {})                                 # không đổi số nào: chỉ đưa xe về chỗ cũ
+    s = b.step(2)
+    assert not s["dock"]["running"] and s["dock"]["v"] == 0.0 and b.where()[0] == pytest.approx(-2.55, abs=0.02)
+    b.e.update("demo", {})
+    assert b.step()["dock"] is None
+
+
 def test_a_slow_computer_is_not_taken_for_silent_wheels(tmp_path):
     """Dựng mẫu hay đo một khung mất nửa giây: xe vẫn chạy và vẫn gửi odometry trong lúc đó."""
     b = Bench(tmp_path)

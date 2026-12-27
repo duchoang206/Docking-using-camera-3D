@@ -7,6 +7,7 @@ import socket
 import numpy as np
 import pytest
 
+from camera3d_docking.app import objects
 from camera3d_docking.cameras.virtual import SyntheticCamera, save_recording
 from camera3d_docking.core import protocol
 from camera3d_docking.core.calibration import Mount
@@ -146,7 +147,8 @@ def test_robot_calls_an_object_by_its_code():
     assert protocol.decode_call(protocol._frame("CALL,P1")) == "P1"
     assert protocol.decode_call('{"dock": "p1"}') == "P1"
     assert protocol.decode_call(protocol._frame("STOP")) == "" == protocol.decode_call('{"dock": ""}')
-    for other in ("$CALL,P1*00", protocol._frame("ODOM,1,2,3"), '{"x": 1, "y": 2, "yaw": 0}', '{"dock": null}', "CALL,P1", "{", ""):
+    for other in ("$CALL,P1*00", protocol._frame("ODOM,1,2,3"), '{"x": 1, "y": 2, "yaw": 0}', '{"dock": null}',
+                  "CALL,P1", "{", ""):
         assert protocol.decode_call(other) is None, other
     assert protocol.encode_task("P1", "APPROACH", 85) == protocol._frame("TASK,P1,APPROACH,85")
     assert protocol.encode_task("P1", "FAILED", None) == protocol._frame("TASK,P1,FAILED,0")
@@ -242,6 +244,14 @@ def test_calibrate_tool_from_camera_and_from_pcd(tmp_path, capsys):
 @pytest.fixture(scope="module")
 def tpl():
     return Template.load(resolve_template("euro_pallet.npz"))
+
+
+def test_simulated_scene_holds_the_declared_object():
+    """Mô phỏng vào vật khác pallet: xe phải thấy đúng vật đó thì mới chạy."""
+    crate = objects.build({"name": "Thùng", "kind": "box", "params": {}})
+    left = [sim_docking.simulate(crate.template, obj=(1.6, 0.0, 0.0), goal=(-0.8, 0.0, 0.0), timeout=4.0,
+                                 boxes=boxes).log[-1][4] for boxes in (crate.boxes, None)]
+    assert left[0] < 0.55 and left[1] == pytest.approx(0.8, abs=0.01)
 
 
 def test_closed_loop_from_depth_image_to_docked(tpl):

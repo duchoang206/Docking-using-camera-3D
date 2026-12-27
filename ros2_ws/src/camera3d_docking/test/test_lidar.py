@@ -454,6 +454,13 @@ def test_pallet_already_known_is_followed_past_the_lowest_ray():
     assert pipe.update(frame, odom.at(t)).status != Status.OK        # vừa bật máy đã ở sát: chưa biết hốc có trống không
 
 
+def test_second_pipeline_for_the_same_object_starts_at_once():
+    """Mỗi lần cho xe vào hay dừng xe là dựng lại bộ đo: không được dựng lại lưới tra cứu, mất tới 3 s."""
+    t, beams = model("xe day").template, lidar.MODELS["3d-16"]
+    grids = [lidar.LidarPipeline(t, beams, MOUNTS["3d-16"]).estimator.nn for _ in range(2)]
+    assert grids[0] is grids[1]
+
+
 def test_flat_lidar_must_be_level():
     """Nghiêng 8° thì ở cách 1,5 m tia quét đã lệch 21 cm: không còn là lát cắt ngang của vật nữa."""
     t, flat = model("pallet").template, lidar.MODELS["2d"]

@@ -72,6 +72,7 @@ class Plan:
     clear: float | None = None   # khe hở nhỏ nhất hai bên càng hoặc hai bên xe
     lift_in: float | None = None     # mặt nâng lúc đi vào
     lift_up: float | None = None     # mặt nâng sau khi đã vào
+    band: tuple = (0.0, 0.0)     # phần đi vào vật nằm từ độ cao nào tới độ cao nào: càng, hoặc cả thân xe
     problems: tuple = ()         # có cái nào thì không cho chạy
     notes: tuple = ()            # chạy được nhưng nên biết
 
@@ -80,7 +81,8 @@ class Plan:
         out = {f"{k}_mm": None if v is None else round(1000 * v) for k, v in (
             ("goal", self.goal), ("start", self.start), ("reach", self.reach), ("clear", self.clear),
             ("lift_in", self.lift_in), ("lift_up", self.lift_up))}
-        return {"way": self.way, "title": dict(WAYS)[self.way], **out, "needs_odom": self.needs_odom,
+        return {"way": self.way, "title": dict(WAYS)[self.way], **out, "band_mm": [round(1000 * v) for v in self.band],
+                "needs_odom": self.needs_odom,
                 "problems": list(self.problems), "notes": list(self.notes)}
 
 
@@ -204,7 +206,10 @@ def plan(spec: dict, model, robot: dict, camera_x: float = 0.0) -> Plan:
         align_at=enter + CLOSE if enter > 0 else 0.0,
         tol_y=0.03 if tight is None else min(0.03, max(0.005, tight)),
         tol_yaw_deg=2.0 if tight is None else min(2.0, max(0.4, math.degrees(tight / max(enter, 0.1)))),
-        clear=clear, lift_in=lift_in, lift_up=lift_up, problems=tuple(problems), notes=tuple(notes))
+        clear=clear, lift_in=lift_in, lift_up=lift_up,
+        band=((0.0, car["height"]) if kind != "fork" else (0.0, 0.0) if lift_in is None
+              else (lift_in - car["fork_thick"], lift_in)),
+        problems=tuple(problems), notes=tuple(notes))
 
 
 def shape(robot: dict) -> list:

@@ -244,6 +244,7 @@ KINDS = {
         Field("shelves", "Độ cao các tầng dưới", "", 5.0, 2500.0, type="heights", advanced=True,
               hint="ví dụ: 200, 550; để trống nếu không có"), LIFT), _legs, (
         ("Xe đẩy 600×900×900", {"shelves": "200"}),
+        ("Xe đẩy để robot chui gầm 800×900×400", {"width": 800, "height": 400, "leg": 40}),
         ("Bàn 1200×600×750", {"width": 1200, "depth": 600, "height": 750})), way="under", letter="T"),
     "rack": Kind("Kệ kho", "Một khoang kệ: bốn cột và các dầm ngang", (
         Field("width", "Lọt lòng giữa hai cột", 1000.0, 300.0, 3000.0), Field("depth", "Sâu", 900.0, 200.0, 2000.0),

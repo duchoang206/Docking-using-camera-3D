@@ -38,8 +38,9 @@ def simulate(template, law: str = "pid", scene: str = "clean", obj=(1.8, 0.0, 0.
              cam_mount=(0.25, 0.30, 10.0), seed: int = 0, fsm_params=None, pid_params=None,
              timeout: float = 90.0, lidar: str | None = None, boxes=None) -> SimResult:
     """Chạy một lần docking. ``obj``/``start``: (x, y, yaw rad) của vật và robot trong world;
-    ``cam_mount``: camera ở (x m, cao m, chúc xuống °). ``boxes``: hình khối của vật, bỏ trống là pallet EUR. ``lidar``: dùng loại lidar này thay cho camera, ở chỗ gắn của
-    ``cameras.lidar.MOUNTS``; vòng quét bị méo theo đường robot thật sự chạy."""
+    ``cam_mount``: camera ở (x m, cao m, chúc xuống °). ``boxes``: hình khối của vật, bỏ trống là pallet EUR.
+    ``lidar``: dùng loại lidar này thay cho camera, ở chỗ gắn của ``cameras.lidar.MOUNTS``; vòng quét bị méo theo
+    đường robot thật sự chạy."""
     from dataclasses import replace
 
     import numpy as np

@@ -56,7 +56,7 @@ SETTINGS = {
         Field("height", "Độ cao", 300.0, 20.0, 2500.0, hint="từ sàn tới camera hoặc tia quét của lidar"),
         Field("pitch", "Chúc xuống", 10.0, -10.0, 60.0, "°"),
         Field("roll", "Nghiêng sang bên", 0.0, -15.0, 15.0, "°"),
-        Field("x", "Nằm trước tâm xe", 0.0, -3000.0, 3000.0),
+        Field("x", "Nằm trước tâm xe", 0.0, -3000.0, 3000.0, hint="tính về phía xe vào vật; sai số này thì xe dừng sai chỗ"),
         Field("y", "Nằm bên trái tâm xe", 0.0, -1500.0, 1500.0),
         Field("yaw", "Xoay sang trái", 0.0, -180.0, 180.0, "°")),
     "robot": dock.ROBOT,
@@ -325,9 +325,12 @@ class Engine:
             self.settings.save()
             if section in ("demo", "mount", "robot"):
                 self._set_demo()
+            if section == "demo":                          # xe ảo vừa được đưa về chỗ cũ
+                self._end_dock("Xe được đưa ra ngoài")
             if changed:
                 if section != "output":
                     self._end_check()
+                if section not in ("output", "demo"):
                     self._end_dock()
                 self._todo |= {"camera": {"camera"}, "mount": {"level", "pipe"}, "robot": {"pipe"},
                                "output": {"links"}}.get(section, set())
@@ -864,6 +867,7 @@ class Engine:
         if task is not None:
             speed = (-speed[0] if back else speed[0], speed[1]) if task["running"] else (0.0, 0.0)
             robot.update(v=round(speed[0] + 0.0, 4), w=round(speed[1] + 0.0, 4), dock=task)
+            state["dock"] = {**task, "v": robot["v"], "w": robot["w"]}
         if isinstance(self.camera, Demo):
             self.camera.car.command = (robot.get("v", 0.0), robot.get("w", 0.0))
         with self._new:

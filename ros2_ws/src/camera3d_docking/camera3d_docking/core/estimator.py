@@ -17,7 +17,7 @@ import numpy as np
 from .cloud import crop_box_mask, finite_points, fit_plane_ransac, leveling_transform, voxel_downsample
 from .geometry import T_from_xyz_yaw, inv_T, make_T, pose2d, so3_exp, transform_points, wrap_angle
 from .rays import RayView
-from .registration import IcpParams, NearestTemplateGrid, front_support, icp_point_to_plane, ray_stops
+from .registration import IcpParams, front_support, icp_point_to_plane, ray_stops
 from .search import CorrelativeSearch, SearchParams
 
 
@@ -133,9 +133,7 @@ class DockPoseEstimator:
         p.search.z_min = max(p.search.z_min, z_cut)
         p.icp.coverage_min_z = max(p.icp.coverage_min_z, z_cut)
         self.searcher = CorrelativeSearch(template, p.search)
-        self.nn = (NearestTemplateGrid(template.points, p.nn_resolution,
-                                       margin=max(p.icp.max_corr_dists) + 0.05)
-                   if p.nn_grid else None)
+        self.nn = template.nearest_grid(p.nn_resolution, max(p.icp.max_corr_dists) + 0.05) if p.nn_grid else None
         self._front = template.front_points(p.icp.coverage_min_z)
         self._only_front = template.planar or template.is_flat(p.icp.coverage_min_z)
         self.size = np.ptp(template.points, axis=0)      # (sâu, rộng, cao) của vật

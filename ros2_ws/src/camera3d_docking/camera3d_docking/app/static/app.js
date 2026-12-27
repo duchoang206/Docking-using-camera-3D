@@ -1,6 +1,7 @@
 // Màn hình đo: nhận kết quả đẩy liên tục từ máy đo và vẽ ra. Ba màn hình kia ở declare.js, check.js và settings.js.
 import { $, api, icon, number, el } from "./util.js";
 import { drawPlan } from "./plan.js";
+import { describePlan } from "./enter.js";
 import { openEditor, listObjects } from "./declare.js";
 import { openCheck, showCheckState } from "./check.js";
 import { openSettings, showSettingsState } from "./settings.js";
@@ -29,7 +30,7 @@ function route() {
 async function fillObjects() {
   try {
     const { objects, selected } = await listObjects();
-    $("object").replaceChildren(...objects.map((o) => el("option", { value: o.id, textContent: o.name })));
+    $("object").replaceChildren(...objects.map((o) => el("option", { value: o.id, textContent: `${o.name} (${o.code})` })));
     $("object").value = selected;
   } catch (ex) { notice(ex.message); }
 }
@@ -40,23 +41,23 @@ function notice(text) {
   $("notice").hidden = !text;
 }
 
-function advise(kind, name, text, more) {
-  const box = $("advice"), key = [kind, name, text, more].join("|");
+function say(box, style, name, text, ...more) {
+  const key = [style, name, text, ...more.map((m) => m.textContent)].join("|");
   if (box.dataset.key === key) return;                       // chỉ đổi khi nội dung đổi, để máy đọc màn hình không đọc liên tục
   box.dataset.key = key;
-  box.className = "advice " + kind;
-  const words = el("span", { textContent: text });
-  if (more) words.append(el("small", { textContent: more }));
-  box.replaceChildren(...(name ? [icon(name)] : []), words);
+  box.className = style;
+  box.replaceChildren(...(name ? [icon(name)] : []), el("span", { textContent: text }, ...more));
 }
+const advise = (kind, name, text, more) => say($("advice"), "advice " + kind, name, text, ...(more ? [el("small", { textContent: more })] : []));
 
 function showNumbers(now) {
-  const pose = state.pose;
+  const pose = state.pose, dock = state.dock;
   if (!pose) {
     smooth = null;
     $("angle").textContent = $("lateral").textContent = $("distance").textContent = "––";
     $("lateral-hint").textContent = "";
-    advise("warn", "warn", state.title, state.camera.ok ? state.message : "");
+    if (dock && dock.state === "DOCKED") advise("good", "check", dock.title);
+    else advise("warn", "warn", state.title, state.camera.ok ? state.message : "");
     return;
   }
   // Làm mượt 0,3 giây cho dễ đọc; robot nhận số gốc của từng khung hình.
@@ -72,10 +73,40 @@ function showNumbers(now) {
   $("angle").textContent = number(Math.abs(a), 1) + "°";
   $("lateral").textContent = number(Math.abs(y));
   $("distance").textContent = number(d);
-  if (Math.abs(a) < 0.5) advise("good", "check", "Xe đã thẳng với vật");
+  if (dock && dock.running) advise("", "", dock.title);
+  else if (Math.abs(a) < 0.5) advise("good", "check", "Xe đã thẳng với vật");
   else advise("", a > 0 ? "left" : "right", a > 0 ? "Xoay xe sang trái" : "Xoay xe sang phải");
   $("lateral-hint").textContent = Math.abs(y) < 5 ? "đúng tâm vật" : y > 0 ? "xe cần dịch sang phải" : "xe cần dịch sang trái";
 }
+
+// ---- cho xe vào vật
+function showDock(s) {
+  const plan = s.plan, d = s.dock, on = !!d && d.running, go = $("dock-go"), said = $("dock-said");
+  $("dock").hidden = !plan || !s.object;
+  if ($("dock").hidden) return;
+  const setup = () => el("a", { href: "#caidat", textContent: "Mở Cài đặt" });
+  const bare = !on && !s.camera.demo && !s.robot.length;       // thiết bị thật, chưa khai xe: đang chỉ đo góc
+  $("dock-title").textContent = on ? `Xe đang vào ${d.code}` : `Cho xe vào ${s.object.code}`;
+  $("dock-how").textContent = bare ? "" : !on ? `${plan.title}. ${plan.problems.length ? "" : describePlan(plan)[0]}`
+    : d.remaining_mm === null ? "Đang chờ thấy vật" : `Còn ${number(Math.max(d.remaining_mm, 0))} mm, đang chạy ${number(1000 * Math.abs(d.v))} mm/s`;
+  go.textContent = on ? "Dừng xe" : "Cho xe vào";
+  go.className = "button " + (on ? "stop" : "primary");
+  go.disabled = !on && !!plan.blocked;
+  go.hidden = bare;
+  $("dock-out").hidden = on || !d || !s.camera.demo;
+  const result = () => `Đã vào đúng chỗ, lệch ngang ${number(Math.abs(d.lateral_mm))} mm, góc ${number(Math.abs(d.angle_deg), 1)}°.`
+    + (d.lift_mm ? ` Nâng tới ${number(d.lift_mm)} mm.` : "");
+  if (on) say(said, "said", "", "");
+  else if (bare) say(said, "hint", "", "Chỉ đo góc thì bỏ qua phần này. Muốn xe tự vào vật thì khai số đo của xe. ", setup());
+  else if (d && d.state === "DOCKED") say(said, "said good", "check", result());
+  else if (d && d.state === "FAILED") say(said, "said bad", "warn", d.message);
+  else if (plan.blocked) say(said, "hint", "", plan.blocked + " ", ...(plan.blocked.includes("Cài đặt") ? [setup()] : []));
+  else say(said, "said", "", d ? d.message : "");
+}
+
+const driving = (data) => api("POST", "dock", data).then(() => notice(""), (ex) => notice(ex.message));
+$("dock-go").addEventListener("click", () => driving(state.dock && state.dock.running ? { stop: true } : { code: state.object.code }));
+$("dock-out").addEventListener("click", () => api("POST", "settings", { section: "demo", values: {} }).catch((ex) => notice(ex.message)));
 
 // ---- hình từ camera hoặc lidar: hình và viền của cùng một khung được vẽ cùng lúc
 let fetching = false;
@@ -131,6 +162,7 @@ function show(s) {
   }
   if (page === "do") {
     showNumbers(performance.now());
+    showDock(s);
     if (s.object && s.object.id !== before && $("object").value !== s.object.id) fillObjects();
     $("empty").hidden = cam.ok || s.status === "PREPARING";
     $("empty-title").textContent = s.title;
@@ -143,6 +175,8 @@ function show(s) {
     $("distance-hint").textContent = `từ ${cam.lidar ? "lidar" : "camera"} tới mặt trước vật`;
     $("demo").hidden = !cam.demo;
     $("demo-title").textContent = cam.name;
+    $("demo-how").textContent = s.dock ? "Đây là chỗ xe xuất phát. Kéo là xe ra lại chỗ đó." : "Kéo để đổi vị trí thật của vật rồi so với số đo được.";
+    $("plan-what").textContent = "Nhìn từ trên xuống. " + (s.dock && (s.dock.running || s.dock.state === "DOCKED") ? "Xe vẽ đúng cỡ đã khai." : "Kim cam chỉ hướng xe cần quay tới.");
     if (cam.demo && !wasOk) fillDemo();
     for (const [key, set] of Object.entries(cam.demo ? sliders : {})) set(cam.demo[key]);
     $("zero").textContent = s.checking ? `Đang đo ${s.checking.done}/${s.checking.frames}` : s.mount.zeroed ? "Đặt lại mốc 0 ở đây" : "Đặt chỗ này làm mốc 0";
