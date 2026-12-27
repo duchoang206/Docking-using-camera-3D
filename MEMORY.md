@@ -39,7 +39,7 @@ Các yêu cầu đã nhận, theo thứ tự:
 | Một phần mềm đóng gói sẵn: nhập thông tin, cắm camera vào là biết góc lệch | Xong: `start.bat`, `start.sh` |
 | Đóng gói Docker thành một ứng dụng, khai báo được pallet hay bất kỳ vật gì | Xong: tám loại khai báo |
 | README chi tiết, có ảnh minh họa và cách dùng | Xong |
-| Lưu mọi hình đã tạo và kiến thức vào `knowledge/` | Xong: 144 hình |
+| Lưu mọi hình đã tạo và kiến thức vào `knowledge/` | Xong: 147 hình |
 | Một phần riêng cho point cloud từ lidar | Xong: bốn loại lidar |
 | Gộp vào `main` | Xong ngày 25/12/2026 |
 | Thử với camera 3D thật ngày 28/12/2026 và đo góc bằng thước; đóng gói bài chấm điểm; tối ưu thêm | Phần mềm xong: trang **Đo kiểm**, `benchmark --d435`, `benchmark --do-kiem`, mỗi khung 25 ms, chịu được nhiễu giống D435. Chờ đo thật |
@@ -80,9 +80,10 @@ Lịch sử: 17/11/2026 là bản gốc chỉ có ROS 2 và Gazebo. 23 đến 24
 | Bộ kiểm thử trên Windows, cài đúng như README | `python -m pytest -n 6 test`, 28/12/2026 | 676 đạt, 0 hỏng, 8 bỏ qua (cần ROS, Linux hoặc numpy của apt), khoảng 5 phút |
 | Bộ kiểm thử trên Linux, trong Docker, không có ROS | 24/12/2026 | 485 đạt, 0 hỏng |
 | Node ROS 2 | Chạy với `rclpy` giả viết tạm (không có trong repo), 28/12/2026 | 31 đạt. Không thay được lần chạy với ROS thật |
-| Giao diện web | Trình duyệt thật bấm tự động 53 bước qua mọi màn hình, chạy thẳng trên Windows, 28/12/2026. Bản trước cũng đã thử trong Docker trên Linux | 53/53 |
+| Giao diện web | Trình duyệt thật bấm tự động 54 bước qua mọi màn hình, trên bản vừa kéo từ GitHub về, chạy thẳng trên Windows, 28/12/2026. Bản trước cũng đã thử trong Docker trên Linux | 54/54 |
+| Nâng cấp từ bản trước | Mở dữ liệu của bản 27/12/2026 bằng bản này: vật, cài đặt, vị trí lắp đều còn, vật cũ tự có mã | Chạy ngay, gọi P1 là vào |
 | Chịu nhiễu giống D435 | 432 chỗ đứng ghi sẵn ở ba mức nhiễu tốt, thường gặp, xấu; có cả vật khác để thử nhầm | Đúng vật: nhận 412, 391, 315 trên 504 khung. Vật khác: nhận nhầm 0, 0, 6 trên 360 khung |
-| Ứng dụng tự lái vào vật theo số đo đã khai | Vòng kín: camera ảo, xe có trễ, odometry trôi 0,5° mỗi mét, bánh sai 1%. Bắt đầu lệch tới 35 cm, 25° | [Mục 16](#16-số-để-so-sau-khi-sửa-thuật-toán): nhiễu nhẹ 78/80, nhiễu giống D435 40/40 lượt tới đích, lệch ngang tối đa 3,3 mm, góc tối đa 1°. Hai lượt kia bị từ chối vì lúc bắt đầu vật nằm ngoài hình |
+| Ứng dụng tự lái vào vật theo số đo đã khai | Vòng kín: camera ảo, xe có trễ, odometry trôi 0,5° mỗi mét, bánh sai 1%. Bắt đầu lệch tới 35 cm, 25° | [Mục 16](#16-số-để-so-sau-khi-sửa-thuật-toán): nhiễu nhẹ 80/80, nhiễu giống D435 40/40 lượt tới đích, lệch ngang tối đa 3,3 mm, góc tối đa 0,5° |
 | Diễn tập buổi đo kiểm | Camera ảo nhiễu giống D435, lắp lệch ngẫu nhiên tới 1°: đặt mốc 0 rồi đo 0°, 5°, −10° ở quãng 1 đến 1,3 m | Mức thường gặp: góc sai tối đa 0,3° |
 | Độ chính xác, tự lái | Camera ảo, lidar ảo | [Mục 16](#16-số-để-so-sau-khi-sửa-thuật-toán) |
 | Gazebo | 17/11/2026, **với bản gốc**, trước khi sửa lõi | 4/4 tới đích, ngang ≤ 0,3 cm, góc ≤ 1,8° |
@@ -663,9 +664,9 @@ Sửa bất cứ gì trong `core/` thì chạy lại và so với bảng này. T
 | `fork` | 20/20; 0,3 mm, 0,12°; 8 đến 9 mm | 10/10; 0,4 mm, 0,14°; 9 đến 11 mm |
 | `wheels` | 20/20; 0,3 mm, 0,05°; 8 đến 9 mm | 10/10; 1,4 mm, 0,14°; 9 đến 11 mm |
 | `under` | 20/20; 3,3 mm, 0,47°; −3 đến 25 mm | 10/10; 3,0 mm, 0,46°; −4 đến 23 mm |
-| `front` | 18/20; 1,3 mm, 0,98°; 6 đến 14 mm | 10/10; 0,7 mm, 0,47°; 5 đến 13 mm |
+| `front` | 20/20; 0,9 mm, 0,35°; 6 đến 14 mm | 10/10; 0,7 mm, 0,47°; 5 đến 13 mm |
 
-`front` với nhiễu nhẹ hỏng hai lần vì lúc bắt đầu vật nằm ngoài khung hình: xe đứng yên và báo lý do, đúng như phải thế. `fork` với nhiễu giống D435 phải lùi ra vào lại một lần ở 5/10 lượt: tới gần mà còn xiên 1 đến 1,5° thì chưa được xỏ càng.
+`fork` với nhiễu giống D435 phải lùi ra vào lại một lần ở 5/10 lượt: tới gần mà còn xiên 1 đến 1,5° thì chưa được xỏ càng.
 
 "Sai" là lệch quá 2 cm hoặc 2°, hoặc nhận một thứ không phải vật cần tìm. **Số "sai" phải luôn bằng 0.** Bỏ lỡ một hai lần trong 40 thì chấp nhận được, nhận sai một lần cũng không.
 

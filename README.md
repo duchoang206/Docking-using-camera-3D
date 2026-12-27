@@ -220,7 +220,7 @@ Vài điều cần biết khi nối:
 
 - Trong Docker, `127.0.0.1` là chính container. Chương trình nhận chạy ngay trên máy đó thì điền `host.docker.internal:5005`.
 - Cổng nối tiếp trên Windows chỉ dùng được khi chạy không qua Docker (`.\start.bat -NoDocker`).
-- Muốn tự viết phần lái như ví dụ trên thì chỗ dừng phải để camera còn cách mặt vật ít nhất 300 mm; gần hơn thì camera không còn thấy đủ mặt trước. Muốn vào sâu hơn, như đưa càng vào pallet, thì phải có odometry và để ứng dụng lái: [bước 7](#bước-7-cho-xe-tự-vào-vật).
+- Muốn tự viết phần lái như ví dụ trên thì chỗ dừng phải để camera còn cách mặt vật ít nhất 300 mm, và ít nhất 0,65 lần bề rộng vật; gần hơn thì camera không còn thấy đủ mặt trước. Muốn vào sâu hơn, như đưa càng vào pallet, thì phải có odometry và để ứng dụng lái: [bước 7](#bước-7-cho-xe-tự-vào-vật).
 - Camera không nằm giữa xe thì điền *Nằm trước tâm xe*, *Nằm bên trái tâm xe* trong **Cài đặt**, mọi số sẽ tính từ tâm xe.
 - Ứng dụng không tránh vật cản. Xe phải có nút dừng khẩn và cảm biến an toàn riêng.
 
@@ -498,9 +498,9 @@ Theo từng khoảng cách, khi có đồ xung quanh và với vật khác: [tà
 | Xỏ càng, *Xe nâng có càng* | 20/20 | 0,3 mm; 0,12° | 10/10 | 0,4 mm; 0,14° |
 | Xỏ càng, *Xe nâng, bánh dưới càng* | 20/20 | 0,3 mm; 0,05° | 10/10 | 1,4 mm; 0,14° |
 | Chui gầm xe đẩy | 20/20 | 3,3 mm; 0,47° | 10/10 | 3,0 mm; 0,46° |
-| Dừng trước mặt thùng | 18/20 | 1,3 mm; 0,98° | 10/10 | 0,7 mm; 0,47° |
+| Dừng trước mặt thùng | 20/20 | 0,9 mm; 0,35° | 10/10 | 0,7 mm; 0,47° |
 
-- Những lần không vào được là lúc bắt đầu xe quay đi quá nhiều, vật ra ngoài khung hình: xe đứng yên và báo lý do.
+- Lúc bắt đầu mà vật nằm ngoài khung hình thì xe đứng yên và báo lý do.
 - Theo hướng đi, xe dừng khi còn cách đích chừng 1 cm. Chui gầm thì từ quá 4 mm tới hụt 25 mm, vì cả đoạn cuối chỉ dựa vào bánh xe.
 - Một lượt mất 13 đến 18 giây ở 200 mm/s. Tới gần mà chưa thẳng thì xe tự lùi ra vào lại, thêm chừng 13 giây. Với nhiễu giống D435, xỏ càng phải vào lại ở khoảng một nửa số lượt.
 - Xe thật sẽ kém hơn: ở đây vị trí camera trên xe được khai đúng tuyệt đối, bánh không trượt, sàn phẳng.

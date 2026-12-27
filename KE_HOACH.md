@@ -113,8 +113,8 @@ RCS của Hikrobot cho khai những gì: [vật](https://wiki-lmr.rms.hikrobotic
 
 **Kết quả trong mô phỏng** (28/12/2026; xe có trễ, bánh đo sai 1%, odometry trôi; bắt đầu lệch tới 35 cm, 25°):
 
-- Nhiễu nhẹ: 78/80 lượt tới đích. Nhiễu giống D435: 40/40. Hai lượt kia bị từ chối vì lúc bắt đầu vật nằm ngoài hình, xe đứng yên và báo lý do.
-- Lúc dừng: lệch ngang tối đa 3,3 mm, góc tối đa 1°, theo hướng đi thường còn hụt chừng 1 cm.
+- Nhiễu nhẹ: 80/80 lượt tới đích. Nhiễu giống D435: 40/40.
+- Lúc dừng: lệch ngang tối đa 3,3 mm, góc tối đa 0,5°, theo hướng đi thường còn hụt chừng 1 cm.
 - Bảng đầy đủ: [README, Độ chính xác](README.md#độ-chính-xác). Chạy lại, trong `ros2_ws/src/camera3d_docking`:
 
 ```bash
