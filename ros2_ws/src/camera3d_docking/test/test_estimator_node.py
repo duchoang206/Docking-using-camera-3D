@@ -1,4 +1,5 @@
 """Task 11 — node pose_estimator (tích hợp rclpy trong tiến trình; cần ROS 2)"""
+import json
 import math
 import time
 
@@ -10,12 +11,14 @@ from geometry_msgs.msg import PoseStamped, TransformStamped  # noqa: E402
 from rclpy.executors import SingleThreadedExecutor  # noqa: E402
 from rclpy.parameter import Parameter  # noqa: E402
 from sensor_msgs.msg import PointCloud2  # noqa: E402
+from std_msgs.msg import String  # noqa: E402
 from tf2_ros import StaticTransformBroadcaster  # noqa: E402
 
 from camera3d_docking.core import geometry as g  # noqa: E402
 from camera3d_docking.core import shapes as s  # noqa: E402
 from camera3d_docking.core import synthetic as syn  # noqa: E402
 from camera3d_docking.core import template as tp  # noqa: E402
+from camera3d_docking.core.estimator import EstimatorParams  # noqa: E402
 from camera3d_docking.ros import conversions as cv  # noqa: E402
 from camera3d_docking.ros.pose_estimator import PoseEstimatorNode  # noqa: E402
 
@@ -116,6 +119,58 @@ def test_node_publishes_detected_pose(tpl_path, scene):
         assert abs(math.degrees(yaw) - TRUTH[2]) < 1.5
     finally:
         h.close()
+
+
+def box_scene(tmp_path, size, seen, **meta):
+    """(file mẫu của vật cỡ ``size``, cảnh có vật cỡ ``seen``); cỡ: (sâu, rộng, cao)."""
+    declared, real = ([s.Box((d / 2, 0.0, h / 2), (d, w, h))] for d, w, h in (size, seen))
+    tp.template_from_boxes(declared, "box", meta=meta).save(tmp_path / "box.npz")
+    return str(tmp_path / "box.npz"), syn.render_scene([(real, TRUTH[0], TRUTH[1], math.radians(TRUTH[2]))],
+                                                       noise=s.DepthNoise(), rng=np.random.default_rng(0))
+
+
+def test_node_measures_a_small_box(tmp_path):
+    """Từng dùng bộ số của pallet cho mọi vật nên hộp nhỏ không lần nào đo được."""
+    h = Harness(*box_scene(tmp_path, (0.2, 0.3, 0.15), (0.2, 0.3, 0.15)))
+    try:
+        h.send_tf()
+        assert h.spin(15.0, until=lambda: len(h.poses) > 0), "không nhận được detected_dock_pose"
+        x, y, yaw = g.pose2d(cv.pose_to_T(h.poses[-1].pose))
+        assert math.hypot(x - TRUTH[0], y - TRUTH[1]) < 0.01
+        assert abs(math.degrees(yaw) - TRUTH[2]) < 2.0
+    finally:
+        h.close()
+
+
+def test_node_does_not_take_a_tall_cabinet_for_the_declared_box(tmp_path):
+    h = Harness(*box_scene(tmp_path, (0.4, 0.6, 0.4), (0.4, 0.6, 1.2), open_top=False))
+    states = []
+    h.helper.create_subscription(String, "/pose_estimator/status", lambda m: states.append(json.loads(m.data)), 10)
+    try:
+        h.send_tf()
+        assert h.spin(15.0, until=lambda: len(states) > 2)
+        assert not h.poses and all(m["status"] != "OK" for m in states), states
+    finally:
+        h.close()
+
+
+def test_numbers_in_the_config_win_over_the_object_size(tmp_path):
+    """Số 0: theo cỡ vật. Số khác 0: dùng đúng số đó, kể cả khi là số vẫn dùng cho pallet."""
+    path, scene = box_scene(tmp_path, (0.2, 0.3, 0.15), (0.2, 0.3, 0.15))
+    given = {"cloud_stride": 3, "voxel_size": 0.02, "roi.min": [0.4, -1.0, 0.03], "search.grid_res": 0.03,
+             "icp.max_corr_dists": [0.15, 0.03], "quality.max_sigma_yaw_deg": 1.5}
+    auto = EstimatorParams.for_object(tp.Template.load(path))
+    for config in ({}, given):
+        h = Harness(path, scene, **config)
+        p = h.node.estimator.params
+        h.close()
+        want = {k: tuple(v) if isinstance(v, list) else v for k, v in config.items()}
+        assert p.stride == want.get("cloud_stride", auto.stride)
+        assert p.voxel_size == want.get("voxel_size", auto.voxel_size)
+        assert p.roi_min == want.get("roi.min", auto.roi_min)
+        assert p.search.grid_res == want.get("search.grid_res", auto.search.grid_res)
+        assert p.icp.max_corr_dists == want.get("icp.max_corr_dists", auto.icp.max_corr_dists)
+        assert p.quality.max_sigma_yaw_deg == want.get("quality.max_sigma_yaw_deg", auto.quality.max_sigma_yaw_deg)
 
 
 def test_node_survives_missing_tf(tpl_path, scene):

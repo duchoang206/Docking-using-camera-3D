@@ -59,6 +59,7 @@ class EstimatorParams:
     roi_min: tuple = (0.25, -1.5, 0.03)    # (x, y, z TRÊN SÀN) trong base_link
     roi_max: tuple = (3.5, 1.5, 2.0)
     floor_z: float = 0.0                   # độ cao sàn trong base frame
+    stride: int = 2                        # camera: cứ mấy hàng, mấy cột lấy một điểm là đủ
     voxel_size: float = 0.02
     min_points_per_voxel: int = 1
     min_scene_points: int = 50
@@ -82,7 +83,8 @@ class EstimatorParams:
     @classmethod
     def for_object(cls, template) -> "EstimatorParams":
         """Tham số hợp cỡ vật. Vật rộng hoặc cao từ 40 cm trở lên dùng đúng bộ mặc định (đo kỹ trên pallet);
-        nhỏ hơn thì mọi kích thước lưới và khoảng dò co lại theo, nếu không vật chỉ còn vài chục điểm.
+        nhỏ hơn thì lấy hết điểm của camera, mọi kích thước lưới và khoảng dò co lại theo, nếu không vật chỉ còn vài
+        chục điểm.
 
         ``template.meta["open_top"] = False``: vật không có gì ở trên, cao hơn mẫu là vật khác.
         """
@@ -91,6 +93,7 @@ class EstimatorParams:
             p.search.top_k = 8                # tường và tủ quanh vật cũng cho điểm cao
         _, width, height = np.ptp(template.points, axis=0)
         k = min(1.0, max(width, height) / 0.40)
+        p.stride = 2 if k == 1.0 else 1
         p.voxel_size = max(0.008, k * p.voxel_size)
         volume = np.prod(np.ptp(template.points, axis=0) + 2 * max(icp.max_corr_dists) + 0.1)
         p.nn_resolution = max(0.004, k * p.nn_resolution, (volume / 3.5e6) ** (1 / 3))      # kệ cao: đỡ nặng
@@ -127,7 +130,7 @@ class Detection:
 class DockPoseEstimator:
     def __init__(self, template, params: EstimatorParams | None = None):
         self.template = template
-        self.params = p = params or EstimatorParams()
+        self.params = p = params or EstimatorParams.for_object(template)
         z_cut = p.floor_z + p.roi_min[2]          # phần template dưới mức cắt sàn không thể thấy
         p.search.z_min = max(p.search.z_min, z_cut)
         p.icp.coverage_min_z = max(p.icp.coverage_min_z, z_cut)

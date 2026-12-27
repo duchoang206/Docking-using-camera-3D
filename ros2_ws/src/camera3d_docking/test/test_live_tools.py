@@ -1,17 +1,20 @@
 """Công cụ chạy không cần ROS: giao thức, live, calibrate_camera, sim_docking."""
 import json
 import math
+import re
 import socket
 
 import numpy as np
 import pytest
 
+from camera3d_docking.cameras.virtual import SyntheticCamera, save_recording
 from camera3d_docking.core import protocol
 from camera3d_docking.core.calibration import Mount
 from camera3d_docking.core.control import FsmParams, PathError
 from camera3d_docking.core.fileio import read_pcd, write_pcd
 from camera3d_docking.core.pipeline import DockFix
-from camera3d_docking.core.template import Template, resolve_template
+from camera3d_docking.core.shapes import Box
+from camera3d_docking.core.template import Template, resolve_template, template_from_boxes
 from camera3d_docking.tools import calibrate_camera, live, sim_docking
 
 FIX = DockFix(age=0.05, object=(1.8, 0.1, 0.14), goal=(1.45, 0.05, 0.14),
@@ -58,6 +61,23 @@ def test_live_sends_coordinates_over_udp_and_records(tmp_path, capsys):
     assert again["object"] == pytest.approx(m["object"], abs=0.002)
     assert again["v"] > 0.0                                                       # có --dock: có lệnh lái
     assert "lệch ngang" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("distance", [1.5, 2.3])
+def test_live_measures_a_small_box(distance, tmp_path, capsys):
+    """Thùng 20 cm: ở 1.5 m từng bị từ chối vì dùng tham số của pallet, ở 2.3 m vì chỉ lấy một phần tư số điểm."""
+    boxes = [Box((0.1, 0.0, 0.1), (0.2, 0.2, 0.2))]
+    template, record = tmp_path / "thung.npz", tmp_path / "ghi.npz"
+    template_from_boxes(boxes, "thùng").save(template)
+    camera = SyntheticCamera(distance, 0.05, 8.0, boxes=boxes)
+    save_recording(record, [camera.read() for _ in range(3)])
+    assert live.main(["--camera", "replay", "--file", str(record), "--template", str(template)]) == 0
+    out = capsys.readouterr().out
+    fixes = re.findall(r" OK .* x=(\S+) y=(\S+) yaw= *(\S+)°", out)
+    assert len(fixes) == 3, out
+    for x, y, yaw in fixes:
+        assert (float(x), float(y)) == pytest.approx((distance, 0.05), abs=0.008)
+        assert float(yaw) == pytest.approx(8.0, abs=2.5)           # vật rộng 20 cm: hai mép lệch chưa tới 5 mm
 
 
 def test_live_docks_a_robot_over_udp(tmp_path, monkeypatch):

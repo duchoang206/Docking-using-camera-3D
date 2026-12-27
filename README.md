@@ -355,7 +355,7 @@ Góc nhảy lung tung hoặc hình nhiều lỗ đen: tránh nắng chiếu th�
 | Thùng 15×15×15 | 46/48 | 3,1° | 6 mm | 3 mm |
 | Thùng rộng 160×60×80 | 42/48 | 0,1° | 24 mm | 1 mm |
 
-Những lần không nhận được, ứng dụng báo lý do và không đưa ra số nào. Vật càng hẹp thì góc càng khó đo; vật rất rộng đứng gần thì hai mép ra khỏi hình nên lệch ngang kém đi.
+Những lần không nhận được, ứng dụng báo lý do và không đưa ra số nào. Vật càng hẹp thì góc càng khó đo, thùng 15 cm từng có lần sai 4,5°; vật rất rộng đứng gần thì hai mép ra khỏi hình nên lệch ngang kém đi.
 
 **Bằng lidar.** Pallet EUR đứng một mình, cách 1,5 m, xoay tới 20°, xe đứng yên. Hai cột cuối là mức mà 95% số lần không vượt quá.
 
@@ -372,7 +372,7 @@ Theo từng khoảng cách, khi có đồ xung quanh và với vật khác: [tà
 
 - **Đưa nhầm vật:** khai báo pallet, kệ hoặc trạm sạc nhưng trước camera là thùng đặc, tường, góc tường, hai thùng đặt cạnh nhau hay một vật khác trong ba loại đó. 960 lần thử, không lần nào nhận nhầm.
 - **Đứng gần 0,7 đến 1,3 m,** khi đỉnh vật đã ra ngoài khung hình (bàn, kệ cao 2 m, hai loại xe đẩy, pallet): đúng 360/360 lần.
-- **Tự lái vào pallet có hàng, chồng hàng khác ở hai bên cách 5 cm:** 10/10 lần tới đích với mỗi luật lái, lúc dừng lệch ngang dưới 1 mm và góc dưới 0,3°. Xe trong mô phỏng có trễ và odometry trôi, nhưng bánh không trượt và sàn phẳng, nên xe thật sẽ kém hơn.
+- **Tự lái vào pallet có hàng, chồng hàng khác ở hai bên cách 5 cm:** 10/10 lần tới đích với mỗi luật lái, lúc dừng lệch ngang dưới 1 mm và góc dưới 0,3°, theo hướng đi còn hụt 7 đến 16 mm. Xe trong mô phỏng có trễ và odometry trôi, nhưng bánh không trượt và sàn phẳng, nên xe thật sẽ kém hơn.
 - **Tốc độ:** 20 đến 40 ms mỗi khung trên laptop Intel i5-11400H, không dùng card đồ họa. Lần tìm đầu tiên mất 0,2 đến 0,5 giây.
 
 ---

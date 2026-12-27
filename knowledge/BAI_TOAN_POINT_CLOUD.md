@@ -134,7 +134,7 @@ Bốn số sau `--corners` là x, y của góc trước bên trái rồi góc tr
 
 1. **Cân bằng sàn.** Tìm mặt phẳng sàn bằng RANSAC (bốc ngẫu nhiên ba điểm, dựng mặt phẳng, đếm xem bao nhiêu điểm nằm trên đó, giữ mặt phẳng nhiều phiếu nhất). Xoay cloud cho sàn nằm ngang, bù được xe lắc và lốp xẹp.
 2. **Cắt vùng quan tâm:** trước xe 0,25 đến 3,5 m, hai bên 1,5 m, cao hơn sàn 3 cm.
-3. **Voxel:** chia không gian thành ô 2 cm, mỗi ô giữ một điểm trung bình. Vừa giảm số điểm vừa giảm nhiễu.
+3. **Voxel:** chia không gian thành ô 2 cm, mỗi ô giữ một điểm trung bình. Vừa giảm số điểm vừa giảm nhiễu. Vật dưới 40 cm thì ô nhỏ hơn, tới 0,8 cm, nếu không vật chỉ còn vài chục điểm.
 
 **Chỗ dễ sai**
 
@@ -333,6 +333,7 @@ Nguyên nhân tìm được và cách sửa:
 | Xe đẩy đứng gần bị báo xa hơn thật 85 cm | Mặt bàn ngoài khung hình bị tính là thiếu, hai chân sau được nhận thành chân trước | Không đòi thấy phần ngoài hình; từ chối nếu có vật gần hơn giải thích được |
 | Bật lên lúc xe nằm trong lòng xe đẩy thì báo xe đẩy còn ở phía trước 85 cm | Chân trước đã ở sau lưng camera, hai chân sau khớp vào mẫu rất đẹp | Dời thử vật đi một hàng chân: không điểm nào, tia nào phản đối thì từ chối. Thử 180 lần: trước sai 59, nay 0 |
 | Pallet ở ngay dưới camera bị báo xa hơn thật 25 đến 45 cm | Mép dưới khung hình cắt ngang mặt trên pallet, chỗ bị cắt trông y như mép trước | Ngay trước mép trước phải còn trong hình, không thì từ chối |
+| Lệnh `live` và node ROS 2 từ chối gần hết các thùng 15 đến 30 cm, còn tủ cao 120 cm thì nhận là thùng cao 40 cm | Dùng nguyên ô lưới, ngưỡng của pallet và chỉ lấy một phần tư số điểm. Ứng dụng không bị vì đã chọn theo cỡ vật | Lõi tự chọn theo cỡ vật khi không được truyền tham số |
 | Đang bám thùng ở sát thì nhảy sang thùng y hệt ở phía sau | Hai mép thùng đang bám đã ra khỏi hình nên chỗ đúng bị loại vì chưa đủ để tính lệch ngang | Vật đang bám còn khớp thì giữ, đợi khung sau, không tìm lại |
 
 ---

@@ -28,29 +28,29 @@ from std_srvs.srv import SetBool, Trigger
 from tf2_ros import Buffer, TransformException
 
 from ..core.calibration import Mount
-from ..core.estimator import DockPoseEstimator, EstimatorParams, QualityParams, Status
+from ..core.estimator import DockPoseEstimator, EstimatorParams, Status
 from ..core.geometry import T_from_xyz_yaw, inv_T, pose2d, transform_points, yaw_of
 from ..core.kalman import StaticPoseKF
 from ..core.lidar import MODELS, ScanBuffer, deskew, tuned
-from ..core.registration import IcpParams
-from ..core.search import SearchParams
 from ..core.template import Template, resolve_template
 from .conversions import (T_to_pose, lidar_frame, pointcloud2_to_xyz, start_tf_listener, stop_tf_listener,
                           transform_to_T, xyz_to_pointcloud2)
 
+# Số 0 ở cloud_stride, z của roi.min, voxel_size, search.grid_res, icp.max_corr_dists và quality.max_sigma_yaw_deg
+# nghĩa là tự chọn theo cỡ vật (``EstimatorParams.for_object``).
 DEFAULTS = {
     "base_frame": "base_link", "fixed_frame": "odom", "template_path": "euro_pallet.npz",
     "sensor": "camera", "lidar.scans": 10, "lidar.noise": 0.0, "lidar.min_range": 0.0,
-    "cloud_stride": 2, "max_rate_hz": 10.0, "publish_rate_hz": 10.0, "hold_timeout": 2.0,
+    "cloud_stride": 0, "max_rate_hz": 10.0, "publish_rate_hz": 10.0, "hold_timeout": 2.0,
     "blind_zone_distance": 0.6, "start_enabled": True, "use_expected_pose": False,
     "expected_pose": [1.2, 0.0, 0.0],
-    "roi.min": [0.25, -1.5, 0.03], "roi.max": [3.5, 1.5, 2.0], "floor_z": 0.0,
-    "floor_leveling": True, "voxel_size": 0.02, "min_points_per_voxel": 1, "nn_grid": True,
-    "search.grid_res": 0.03, "search.yaw_range_deg": 45.0, "search.yaw_step_deg": 3.0,
+    "roi.min": [0.25, -1.5, 0.0], "roi.max": [3.5, 1.5, 2.0], "floor_z": 0.0,
+    "floor_leveling": True, "voxel_size": 0.0, "min_points_per_voxel": 1, "nn_grid": True,
+    "search.grid_res": 0.0, "search.yaw_range_deg": 45.0, "search.yaw_step_deg": 3.0,
     "search.n_bands": 3, "search.free_weight": 0.5,
-    "icp.dof": "xyz_yaw", "icp.max_corr_dists": [0.15, 0.06, 0.03], "icp.min_observability": 0.008,
+    "icp.dof": "xyz_yaw", "icp.max_corr_dists": [0.0, 0.0, 0.0], "icp.min_observability": 0.008,
     "quality.min_coverage": 0.35, "quality.min_inlier_ratio": 0.7, "quality.max_rmse": 0.015,
-    "quality.max_sigma_xy": 0.02, "quality.max_sigma_yaw_deg": 1.5, "quality.max_blocked": 0.8,
+    "quality.max_sigma_xy": 0.02, "quality.max_sigma_yaw_deg": 0.0, "quality.max_blocked": 0.8,
     "quality.max_dz": 0.018, "quality.min_front": 0.25, "quality.max_extra_width": 0.05,
     "quality.ambiguity_ratio": 0.9,
     "kalman.q_xy": 0.005, "kalman.q_yaw_deg": 0.2, "kalman.gate_chi2": 14.16,
@@ -125,25 +125,27 @@ class PoseEstimatorNode(Node):
             f"{time.perf_counter() - t0:.1f} s — cảm biến {P['sensor']}, chờ {kind.__name__} trên '{topic}'")
 
     def _params(self) -> EstimatorParams:
-        P = self.P
-        return EstimatorParams(
-            roi_min=tuple(P["roi.min"]), roi_max=tuple(P["roi.max"]), floor_z=P["floor_z"],
-            floor_leveling=P["floor_leveling"], voxel_size=P["voxel_size"],
+        """Bộ số hợp cỡ vật, rồi tới những số đã điền trong file cấu hình."""
+        P, p = self.P, EstimatorParams.for_object(self.template)
+        x, y, z = P["roi.min"]
+        dists = tuple(P["icp.max_corr_dists"])
+        return replace(
+            p, roi_min=(x, y, z or p.roi_min[2]), roi_max=tuple(P["roi.max"]), floor_z=P["floor_z"],
+            floor_leveling=P["floor_leveling"], stride=P["cloud_stride"] or p.stride,
+            voxel_size=P["voxel_size"] or p.voxel_size,
             min_points_per_voxel=P["min_points_per_voxel"], nn_grid=P["nn_grid"],
-            search=SearchParams(grid_res=P["search.grid_res"], yaw_range_deg=P["search.yaw_range_deg"],
-                                yaw_step_deg=P["search.yaw_step_deg"], n_bands=P["search.n_bands"],
-                                free_weight=P["search.free_weight"]),
-            icp=IcpParams(dof=P["icp.dof"], max_corr_dists=tuple(P["icp.max_corr_dists"]),
-                          min_observability=P["icp.min_observability"]),
-            quality=QualityParams(min_coverage=P["quality.min_coverage"],
-                                  min_inlier_ratio=P["quality.min_inlier_ratio"],
-                                  max_rmse=P["quality.max_rmse"],
-                                  max_sigma_xy=P["quality.max_sigma_xy"],
-                                  max_sigma_yaw_deg=P["quality.max_sigma_yaw_deg"],
-                                  max_blocked=P["quality.max_blocked"], max_dz=P["quality.max_dz"],
-                                  min_front=P["quality.min_front"],
-                                  max_extra_width=P["quality.max_extra_width"],
-                                  ambiguity_ratio=P["quality.ambiguity_ratio"]))
+            search=replace(p.search, grid_res=P["search.grid_res"] or p.search.grid_res,
+                           yaw_range_deg=P["search.yaw_range_deg"], yaw_step_deg=P["search.yaw_step_deg"],
+                           n_bands=P["search.n_bands"], free_weight=P["search.free_weight"]),
+            icp=replace(p.icp, dof=P["icp.dof"], min_observability=P["icp.min_observability"],
+                        max_corr_dists=dists if any(dists) else p.icp.max_corr_dists),
+            quality=replace(p.quality, min_coverage=P["quality.min_coverage"],
+                            min_inlier_ratio=P["quality.min_inlier_ratio"], max_rmse=P["quality.max_rmse"],
+                            max_sigma_xy=P["quality.max_sigma_xy"],
+                            max_sigma_yaw_deg=P["quality.max_sigma_yaw_deg"] or p.quality.max_sigma_yaw_deg,
+                            max_blocked=P["quality.max_blocked"], max_dz=P["quality.max_dz"],
+                            min_front=P["quality.min_front"], max_extra_width=P["quality.max_extra_width"],
+                            ambiguity_ratio=P["quality.ambiguity_ratio"]))
 
     def destroy_node(self):
         stop_tf_listener(self.tf_listener)  # dừng luồng TF trước khi hủy node
@@ -240,7 +242,8 @@ class PoseEstimatorNode(Node):
                 self.get_logger().warn("Không biết giờ đo từng điểm (driver không ghi, hoặc thiếu TF giữa vòng quét) nên "
                                        "không khử méo được: đi chậm hoặc đứng lại khi đo", once=True)
         else:
-            P, eye, view = transform_points(T_bc, pointcloud2_to_xyz(msg, int(self.P["cloud_stride"]))), T_bc[:3, 3], None
+            P = transform_points(T_bc, pointcloud2_to_xyz(msg, self.estimator.params.stride))
+            eye, view = T_bc[:3, 3], None
         # Cảm biến gắn xa phía trước base_link có thể mù trước khi tới blind_zone_distance.
         self.blind = self.kf.initialized and not self.estimator.front_in_view(P, eye, prior)
         det = self.estimator.process(P, eye, prior, search=not self.blind, view=view)

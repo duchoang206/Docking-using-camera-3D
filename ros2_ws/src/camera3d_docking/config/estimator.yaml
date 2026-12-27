@@ -1,4 +1,6 @@
 # Tham số node pose_estimator (camera3d_docking). Đơn vị: m, độ (deg) như tên tham số.
+# Chỗ ghi "0: theo cỡ vật" thì cứ để 0: vật từ 40 cm trở lên dùng số trong ngoặc (đo kỹ trên pallet), vật nhỏ hơn thì số
+# đó co lại theo. Điền số khác 0 thì node dùng đúng số đó cho mọi vật.
 pose_estimator:
   ros__parameters:
     base_frame: base_link          # frame robot (REP-103: x tới, y trái, z lên)
@@ -10,7 +12,8 @@ pose_estimator:
       scans: 10                    # gộp N vòng quét gần nhất (đặt theo fixed_frame): nhiều thì dày và ít nhiễu hơn
       noise: 0.0                   # nhiễu cự ly mỗi điểm (m, độ lệch chuẩn); 0: theo loại lidar (0.010-0.015)
       min_range: 0.0               # không đo được gần hơn N m; 0: theo loại lidar (0.1-0.4)
-    cloud_stride: 2                # lấy mẫu thưa cloud organized của camera (2 -> 1/4 số điểm); lidar: luôn lấy hết
+    cloud_stride: 0                # lấy mẫu thưa cloud organized của camera (2 -> 1/4 số điểm); lidar: luôn lấy hết
+                                   # 0: theo cỡ vật (2; vật dưới 40 cm thì 1, lấy hết)
     max_rate_hz: 10.0              # xử lý tối đa N khung/giây (máy yếu: 5)
     publish_rate_hz: 10.0          # tần số phát pose giữ (hold) khi mất dấu / vùng mù
     hold_timeout: 2.0              # giữ pose tối đa N giây sau phép đo cuối (ngoài vùng mù)
@@ -19,29 +22,30 @@ pose_estimator:
     use_expected_pose: false       # true: dùng expected_pose làm pose khởi tạo
     expected_pose: [1.2, 0.0, 0.0] # [x, y, yaw_deg] của vật trong base_frame
     roi:
-      min: [0.25, -1.5, 0.03]      # [x, y, z trên sàn] — z min cũng là ngưỡng xóa sàn
+      min: [0.25, -1.5, 0.0]       # [x, y, z trên sàn]; z min cũng là ngưỡng xóa sàn, 0: theo chiều cao vật
+                                   # (0.03; vật thấp dưới 12 cm thì ít hơn)
       max: [3.5, 1.5, 2.0]
     floor_z: 0.0                   # độ cao sàn trong base_frame (base_footprint: 0)
     floor_leveling: true           # tự sửa pitch/roll/độ cao camera theo mặt sàn (RANSAC)
-    voxel_size: 0.02
+    voxel_size: 0.0                # cạnh ô gộp điểm; 0: theo cỡ vật (0.02)
     min_points_per_voxel: 1        # 2-3 để lọc nhiễu "flying pixels" của camera stereo
     nn_grid: true                  # lưới tra cứu tương ứng O(1) (nhanh hơn KD-tree)
     search:
-      grid_res: 0.03
+      grid_res: 0.0                # ô của bản đồ tìm kiếm; 0: theo cỡ vật (0.03)
       yaw_range_deg: 45.0
       yaw_step_deg: 3.0
       n_bands: 3
       free_weight: 0.5
     icp:
       dof: xyz_yaw                 # xy_yaw | xyz_yaw | 6dof
-      max_corr_dists: [0.15, 0.06, 0.03]
+      max_corr_dists: [0.0, 0.0, 0.0]   # khoảng dò từng tầng khớp; toàn 0: theo cỡ vật ([0.15, 0.06, 0.03])
       min_observability: 0.008     # thấp hơn -> DEGENERATE (vật phẳng, thiếu đặc trưng)
     quality:
       min_coverage: 0.35
       min_inlier_ratio: 0.7
       max_rmse: 0.015
       max_sigma_xy: 0.02
-      max_sigma_yaw_deg: 1.5
+      max_sigma_yaw_deg: 0.0       # 0: theo bề rộng vật (1.5; hẹp hơn 40 cm thì nới dần tới 4)
       max_blocked: 0.8             # hốc càng bị chắn quá tỷ lệ này -> BLOCKED (thùng đặc, vật to trong
                                    # hốc). Kệ có hàng nằm giữa hai cột: đặt 1.1 để tắt
       max_dz: 0.018                # vật đứng trên sàn nên z phải ~0; lệch hơn là khớp nhầm vật

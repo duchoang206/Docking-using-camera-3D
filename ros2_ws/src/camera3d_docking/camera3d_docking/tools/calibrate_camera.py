@@ -38,7 +38,7 @@ def main(argv=None) -> int:
 
     from camera3d_docking.cameras import CameraError
     from camera3d_docking.core.calibration import calibrate, find_floor, pose_from_corners
-    from camera3d_docking.core.estimator import DockPoseEstimator
+    from camera3d_docking.core.estimator import DockPoseEstimator, EstimatorParams
     from camera3d_docking.core.fileio import read_pcd
     from camera3d_docking.core.geometry import R_LINK_FROM_OPTICAL
     from camera3d_docking.core.lidar import MODELS, calibrate_lidar
@@ -74,7 +74,8 @@ def main(argv=None) -> int:
             with open_from_args(a) as cam:
                 print(f"{'Lidar' if a.lidar else 'Camera'}: {cam.name}. Giữ yên robot và vật...")
                 frames = islice(cam, a.frames or (100 if a.lidar else 20))
-                clouds = list(frames) if a.lidar else [f.cloud(a.stride) for f in frames]
+                stride = a.stride or EstimatorParams.for_object(template).stride
+                clouds = list(frames) if a.lidar else [f.cloud(stride) for f in frames]
     except (CameraError, OSError) as ex:
         print(f"[x] {ex}")
         return 1

@@ -17,8 +17,9 @@ def box(depth, width, height):
 
 
 def estimator(boxes, **meta):
-    tpl = tp.template_from_boxes(boxes, "vat", meta=meta)
-    return e.DockPoseEstimator(tpl, e.EstimatorParams.for_object(tpl))
+    """Không truyền tham số, như lệnh ``live``: bộ nhận dạng phải tự chọn theo cỡ vật. Từng dùng nguyên bộ của pallet
+    nên hộp nhỏ không lần nào đo được, còn tủ cao lại bị nhận là cái thùng thấp đã khai."""
+    return e.DockPoseEstimator(tp.template_from_boxes(boxes, "vat", meta=meta))
 
 
 def look(est, boxes, x, y, yaw_deg, seed=0, extra=(), cam_height=0.3, pitch_deg=10.0, framed=False, floor=True):

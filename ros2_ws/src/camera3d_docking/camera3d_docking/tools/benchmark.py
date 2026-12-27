@@ -60,7 +60,7 @@ def main(argv=None) -> int:
     t0 = time.perf_counter()
     tpl = tp.template_from_boxes(boxes, args.object)
     est = (LidarPipeline(tpl, MODELS[args.lidar], MOUNTS[args.lidar]) if args.lidar
-           else est_mod.DockPoseEstimator(tpl, est_mod.EstimatorParams()))
+           else est_mod.DockPoseEstimator(tpl))
     print(f"Khởi tạo template ({len(tpl.points)} điểm) + estimator: {time.perf_counter() - t0:.2f} s")
 
     dims = {"depth": float(tpl.points[:, 0].max()), "width": float(np.ptp(tpl.points[:, 1])),

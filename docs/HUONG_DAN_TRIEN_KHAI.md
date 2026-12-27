@@ -263,7 +263,7 @@ ros2 service call /pose_estimator/enable std_srvs/srv/SetBool "{data: true}"
 
 Chạy `ros2 run camera3d_docking benchmark` trên robot, rồi chỉnh theo thứ tự:
 
-1. `cloud_stride: 2 → 3`, `voxel_size: 0.02 → 0.025`.
+1. `cloud_stride: 3`, `voxel_size: 0.025`. Để 0 thì node tự chọn theo cỡ vật: 2 và 0.02 với vật từ 40 cm trở lên, nhỏ hơn với vật nhỏ.
 2. Giảm độ phân giải trên driver camera.
 3. `max_rate_hz: 10 → 5`. Docking chậm vẫn đủ chính xác.
 4. `search.yaw_step_deg: 3 → 4`, `search.yaw_range_deg: 45 → 30`. Chỉ ảnh hưởng lúc tìm kiếm.
