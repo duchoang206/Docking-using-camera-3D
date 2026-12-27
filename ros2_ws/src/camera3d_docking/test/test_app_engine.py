@@ -457,6 +457,17 @@ def test_pictures_of_a_check_are_kept_to_score_newer_code(tmp_path, capsys):
     assert not any((tmp_path / "do-kiem").iterdir()) and list(check.again(tmp_path)) == []
 
 
+def test_scoring_again_remembers_that_another_object_was_put_there(tmp_path):
+    e = engine(tmp_path, FACING)
+    run(e, 2)
+    empty = e.camera.read()
+    empty.depth = np.zeros_like(empty.depth)
+    row = hooked(e, lambda k: empty).check({"other": True}, frames=4)
+    assert row["passed"] is True and row["share"] == 0
+    (_, new), = check.again(tmp_path)
+    assert new["other"] is True and new["passed"] is True
+
+
 def test_checks_whose_pictures_are_gone_are_skipped_when_scoring_again(tmp_path):
     e = engine(tmp_path, FACING)
     run(e, 2)

@@ -116,9 +116,10 @@
       <li>Xoay hoặc dời vật, đo từ vạch tới vật rồi nhập vào đây.</li>
     </ol>
     <div class="how">
-      <fieldset class="modes"><legend>Cách lấy góc thật</legend>
-        <label><input type="radio" name="check-how" value="ruler" checked><span>Đo hai góc trước</span></label>
-        <label><input type="radio" name="check-how" value="angle"><span>Đã biết góc</span></label>
+      <fieldset class="modes"><legend>Lần này so với</legend>
+        <label><input type="radio" name="check-how" value="ruler" checked><span>Thước đo hai góc trước</span></label>
+        <label><input type="radio" name="check-how" value="angle"><span>Góc đã biết</span></label>
+        <label><input type="radio" name="check-how" value="other"><span>Vật khác</span></label>
       </fieldset>
       <div class="grid" id="check-by-ruler"></div>
       <div class="grid" id="check-by-angle" hidden></div>
@@ -161,7 +162,8 @@
         <th scope="col">Ghi chú</th><th scope="col"><span class="unseen">Bỏ lần đo</span></th></tr></thead>
       <tbody id="check-rows"></tbody>
     </table></div>
-    <p class="hint">Góc dương là xe phải xoay sang trái, góc âm là sang phải. Đạt khi góc sai không quá 0,5°, ngang sai không quá 5 mm và nhận ra vật ít nhất 99% số khung hình.</p>
+    <p class="hint">Góc dương là xe phải xoay sang trái, góc âm là sang phải. Đạt khi góc sai không quá 0,5°, ngang sai không quá 5 mm và nhận ra vật ít nhất 99% số khung hình.
+      Đặt vật khác vào thì đạt khi không khung nào nhận ra.</p>
     <div class="actions" id="check-tools" hidden><a class="button" href="api/checks.csv" download>Tải bảng (.csv)</a>
       <a class="button" href="api/backup.zip" download>Tải cả hình đã ghi (.zip)</a>
       <button class="button danger" id="check-clear" type="button">Xóa hết</button></div>

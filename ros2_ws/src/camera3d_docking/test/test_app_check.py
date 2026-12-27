@@ -68,6 +68,16 @@ def test_no_frame_at_all_is_a_failed_run_without_numbers():
     assert r["passed"] is False and r["share"] == 0 and r["angle"]["mean"] is None
 
 
+def test_another_object_must_never_be_taken_for_the_declared_one():
+    """Đặt vật khác vào chỗ đó: đạt là không khung nào nhận ra, nhận ra dù chỉ một khung cũng là lỗi nặng."""
+    other = check.truth({"other": True, "left": 1100, "right": 1200, "side": 30}, 800)
+    assert other == {"angle": None, "side": None, "ahead": None, "other": True}
+    good, bad = check.summarize([None] * 100, other), check.summarize(poses(5, lost=99), other)
+    assert good["other"] is True and good["passed"] is True and good["why"] == []
+    assert bad["passed"] is False and bad["why"] == ["nhận nhầm vật khác ở 1/100 khung hình"]
+    assert check.summarize(poses(5), check.truth({}, 800))["other"] is False
+
+
 # ---------------------------------------------------------------- cả bảng
 def rows(errors):
     return [{**check.summarize(poses(a + e), {"angle": a, "side": None, "ahead": None}), "id": str(k)}
@@ -112,3 +122,4 @@ def test_table_opens_in_excel_with_vietnamese_numbers():
     assert head.split(";")[:3] == ["Lúc", "Vật", "Góc thật (°)"]
     assert '"Pallet; loại ""A"""' in line and ";5,00;5,13;0,13;" in line and line.startswith("2026-12-28 09:00:00;")
     assert "'=1+1" in line                                               # ghi chú không được thành công thức
+    assert ";vật khác;" not in line and ";vật khác;" in check.table([{**row, "other": True}]).decode("utf-8-sig")

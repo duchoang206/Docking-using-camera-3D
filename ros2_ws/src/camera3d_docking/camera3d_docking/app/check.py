@@ -35,7 +35,12 @@ PLACES = {"angle": 2, "side": 1, "ahead": 1}
 
 
 def truth(body: dict, width_mm: float) -> dict:
-    """Số đúng ``{"angle", "side", "ahead"}`` (độ, mm) từ các ô người dùng nhập; ô nào bỏ trống thì None."""
+    """Số đúng ``{"angle", "side", "ahead"}`` (độ, mm) từ các ô người dùng nhập; ô nào bỏ trống thì None.
+
+    ``{"other": true}``: thử đặt một vật khác vào chỗ đó, đúng ra không khung hình nào được nhận.
+    """
+    if body.get("other"):
+        return {**dict.fromkeys(PLACES), "other": True}
     left = _read(body, "left", "Khoảng cách tới góc trước bên trái", 50, 9000)
     right = _read(body, "right", "Khoảng cách tới góc trước bên phải", 50, 9000)
     side = _read(body, "side", "Tâm vật lệch ngang", -3000, 3000)
@@ -63,7 +68,11 @@ def summarize(poses: list, true: dict) -> dict:
     seen = np.array([p for p in poses if p is not None], dtype=float).reshape(-1, 3)
     share = len(seen) / max(len(poses), 1)
     got = {"angle": np.degrees(seen[:, 2]), "side": 1000 * seen[:, 1], "ahead": 1000 * seen[:, 0]}
-    out = {"frames": len(poses), "share": round(share, 3), **{k: _compare(got[k], true[k], PLACES[k]) for k in got}}
+    out = {"frames": len(poses), "share": round(share, 3), "other": bool(true.get("other")),
+           **{k: _compare(got[k], true[k], PLACES[k]) for k in got}}
+    if out["other"]:
+        why = [f"nhận nhầm vật khác ở {len(seen)}/{len(poses)} khung hình"] if len(seen) else []
+        return {**out, "why": why, "passed": not why}
     angle, side, why = out["angle"], out["side"], []
     if share < SHARE:
         why.append(f"chỉ nhận ra vật {len(seen)}/{len(poses)} khung hình")
@@ -131,7 +140,7 @@ def again(where):
             frame.stamp = 0.1 * k                         # hình ghi cách nhau cả giây, còn lúc đo thì liền nhau
             seen = pipe.update(frame).status == Status.OK
             poses.append(from_camera(pipe.coordinates().object, mount.x) if seen else None)
-        yield row, summarize(poses, {k: row[k]["true"] for k in PLACES})
+        yield row, summarize(poses, {**{k: row[k]["true"] for k in PLACES}, "other": row.get("other")})
 
 
 class CheckLog:
@@ -193,11 +202,12 @@ def table(rows: list) -> bytes:
     w = csv.writer(out, delimiter=";", lineterminator="\r\n")
     w.writerow(["Lúc", "Vật", *(f"{name} {what} ({unit})" for _, name, unit, _ in COLUMNS
                                 for what in ("thật", "đo được", "sai", "độ lệch chuẩn")),
-                "Số khung", "Nhận ra (%)", "Đạt", "Lý do", "Ghi chú", "Camera"])
+                "Số khung", "Nhận ra (%)", "Đặt trước camera", "Đạt", "Lý do", "Ghi chú", "Camera"])
     for r in rows:
         w.writerow([r["time"], _plain(r["object"]), *(vn(r[key][k], places) for key, _, _, places in COLUMNS
                                                       for k in ("true", "mean", "error", "std")),
-                    r["frames"], vn(100 * r["share"], 1), {True: "đạt", False: "không đạt", None: ""}[r["passed"]],
+                    r["frames"], vn(100 * r["share"], 1), "vật khác" if r.get("other") else "đúng vật",
+                    {True: "đạt", False: "không đạt", None: ""}[r["passed"]],
                     "; ".join(r["why"]), _plain(r["note"]), _plain(r["camera"])])
     return out.getvalue().encode("utf-8-sig")
 

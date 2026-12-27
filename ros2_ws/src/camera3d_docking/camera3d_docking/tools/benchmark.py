@@ -46,7 +46,8 @@ def rescore(where) -> int:
     pairs = []
     for old, new in check.again(where):
         true = check.vn(old["angle"]["true"], 2)
-        print(f"{old['time'][:16]:<16} {true + '°' if true else '?':>8} | {show(old):<23} | {show(new):<23} | "
+        true = "vật khác" if old.get("other") else true + "°" if true else "?"
+        print(f"{old['time'][:16]:<16} {true:>8} | {show(old):<23} | {show(new):<23} | "
               f"{old['object']}{', ' + old['note'] if old['note'] else ''}")
         if new is not None:
             pairs.append((old, new))

@@ -20,24 +20,26 @@ for (const [box, keys] of [["check-by-ruler", ["left", "right"]], ["check-by-ang
 }
 for (const radio of document.querySelectorAll("[name=check-how]")) radio.addEventListener("change", showTruth);
 
-const byRuler = () => document.querySelector("[name=check-how]:checked").value === "ruler";
+const how = () => document.querySelector("[name=check-how]:checked").value;                  // ruler, angle, other
 const value = (key) => { const v = inputs[key].read(); return v === "" ? null : Number(v); };
 const turned = (v, way) => (v === null ? null : inputs[way].read() === "right" ? -v : v);
 
 // Góc thật tính ngay lúc gõ, để thấy nhầm trái phải hay gõ thừa số trước khi đo. Máy đo tính lại lần nữa.
 function trueAngle() {
-  if (!byRuler()) return turned(value("angle"), "turn");
+  if (how() !== "ruler") return how() === "angle" ? turned(value("angle"), "turn") : null;
   const l = value("left"), r = value("right");
   return l === null || r === null || !width ? null : Math.asin((r - l) / width) * 180 / Math.PI;
 }
 
 function showTruth() {
-  $("check-by-ruler").hidden = !byRuler();
-  $("check-by-angle").hidden = byRuler();
+  $("check-by-ruler").hidden = how() !== "ruler";
+  $("check-by-angle").hidden = how() !== "angle";
+  inputs.side.hidden = inputs.toward.hidden = how() === "other";
   const a = trueAngle();
-  $("check-truth").textContent = a === null ? "" : Number.isNaN(a) ? "Hai số chênh nhau quá nhiều so với bề rộng vật, xem lại."
+  $("check-truth").textContent = how() === "other" ? "Đặt một vật khác vào chỗ đó. Đạt khi không khung hình nào nhận ra."
+    : a === null ? "" : Number.isNaN(a) ? "Hai số chênh nhau quá nhiều so với bề rộng vật, xem lại."
     : `Góc thật ${number(Math.abs(a), 2)}°` + (Math.abs(a) < 0.005 ? "" : `, xe phải xoay ${a > 0 ? "sang trái" : "sang phải"}`)
-      + (byRuler() ? ` (vật rộng ${number(width)} mm)` : "");
+      + (how() === "ruler" ? ` (vật rộng ${number(width)} mm)` : "");
 }
 
 export async function openCheck() {
@@ -80,14 +82,15 @@ const pair = (q, digits, unit) => (q.true === null ? "" : number(q.true, digits)
 function showTable({ runs, passed, judged, worst, advice }) {
   $("check-empty").hidden = runs > 0;
   for (const id of ["check-table", "check-tools", "check-kept"]) $(id).hidden = !runs;
-  $("check-sum").textContent = !judged ? "" : `Đạt ${passed} trên ${judged} lần có số thật.` + (worst === null ? "" : ` Góc sai nhiều nhất ${number(worst, 2)}°.`);
+  $("check-sum").textContent = !judged ? "" : `Đạt ${passed} trên ${judged} lần chấm được.` + (worst === null ? "" : ` Góc sai nhiều nhất ${number(worst, 2)}°.`);
   $("check-advice").textContent = advice;
   $("check-rows").replaceChildren(...rows.map((r, k) => {
     const drop = el("button", { type: "button", className: "drop", textContent: "Bỏ", ariaLabel: `Bỏ lần đo ${k + 1}` });
     drop.addEventListener("click", () => remove("checks/" + r.id));
     const verdict = el("td", { className: r.passed === null ? "" : r.passed ? "good" : "bad" },
       el("b", { textContent: r.passed === null ? "Không nhập số thật" : r.passed ? "Đạt" : "Không đạt" }));
-    if (r.why.length) verdict.append(el("small", { textContent: r.why.join("; ") }));
+    const why = r.other && r.passed ? "đặt vật khác, không nhận nhầm" : r.why.join("; ");
+    if (why) verdict.append(el("small", { textContent: why }));
     const cell = (text) => el("td", { className: "n", textContent: text });
     return el("tr", {}, el("th", { scope: "row", textContent: k + 1, title: r.time }), verdict,
       cell(pair(r.angle, 2, "°")), cell(r.angle.mean === null ? "" : number(r.angle.mean, 2) + "°"),
@@ -107,13 +110,15 @@ $("check-form").addEventListener("submit", async (e) => {
   if (running) return;
   running = true;
   say("", "");
-  const truth = byRuler() ? { left: inputs.left.read(), right: inputs.right.read() } : { angle: turned(value("angle"), "turn") };
+  const truth = how() === "other" ? { other: true } : how() === "ruler" ? { left: inputs.left.read(), right: inputs.right.read() }
+    : { angle: turned(value("angle"), "turn") };
   try {
     const row = await api("POST", "check", { ...truth, side: turned(value("side"), "toward"), note: inputs.note.read(), frames: FRAMES,
       time: new Date().toLocaleString("sv-SE") });             // giờ của người đo: đồng hồ trong Docker lệch múi giờ
     await openCheck();
     const n = rows.length;
-    if (row.passed === null) say("", `Lần ${n}: góc trung bình ${signed(row.angle.mean ?? 0, 2)}°, dao động ±${number(row.angle.std ?? 0, 2)}°.`);
+    if (row.other && row.passed) say("good", `Lần ${n} đạt: không nhận nhầm khung hình nào.`);
+    else if (row.passed === null) say("", `Lần ${n}: góc trung bình ${signed(row.angle.mean ?? 0, 2)}°, dao động ±${number(row.angle.std ?? 0, 2)}°.`);
     else say(row.passed ? "good" : "bad", row.passed
       ? `Lần ${n} đạt` + (row.angle.error === null ? "." : `: góc sai ${signed(row.angle.error, 2)}°.`) : `Lần ${n} không đạt: ${row.why.join("; ")}.`);
   } catch (ex) { say("bad", ex.message); } finally {

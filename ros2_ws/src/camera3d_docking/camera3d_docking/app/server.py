@@ -4,7 +4,8 @@ GET  /api/stream            trạng thái đẩy liên tục (Server-Sent Events
 GET  /api/state             trạng thái mới nhất
 GET  /api/pose              góc và tọa độ cho robot tự hỏi
 GET  /api/picture.png       ảnh độ sâu của khung mới nhất
-POST /api/check             đo kiểm bằng thước: left, right, side (mm) hoặc angle (độ), note; trả về khi đo đủ khung
+POST /api/check             đo kiểm bằng thước: left, right, side (mm) hoặc angle (độ), note; trả về khi đo đủ khung.
+                            other = true: đặt vật khác vào, đạt khi không khung nào nhận ra
 GET  /api/checks            các lần đo kiểm; /api/checks.csv là bảng mở được bằng Excel
 GET  /api/backup.zip        cả thư mục dữ liệu, kèm hình của các lần đo kiểm
 POST /api/camera/hello      chương trình chuyển hình giới thiệu camera, rồi gửi từng khung:
