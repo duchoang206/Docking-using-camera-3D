@@ -112,14 +112,72 @@ def test_second_block_row_is_not_taken_for_the_front(tpl, mount, scene):
 
 @pytest.mark.parametrize("step", [0.02, 0.05])
 def test_blind_without_odometry_gives_nothing_rather_than_wrong_pose(tpl, step):
-    """10 khung/s, robot đi 0.2 và 0.5 m/s. Mất dấu ở gần thì phải im cho tới khi lùi đủ xa."""
+    """10 khung/s, robot đi 0.2 và 0.5 m/s. Mất dấu ở gần thì phải im cho tới khi thấy rõ mặt trước."""
     pipe, cam, out = _drive_in(tpl, False, (0.25, 0.12, 0.0), step)
     for x, _, x_obj in out:
         assert x_obj is None or abs(x_obj - (1.8 - x)) < 0.16     # tối đa bằng quãng đi trong 0.3 s
     assert out[-1][2] is None
-    cam.robot_pose = (0.1, 0.0, 0.0)                               # lùi ra xa: nhận lại trong 0.5 s
+    cam.robot_pose = (0.1, 0.0, 0.0)                               # lùi ra: nhận lại trong 0.5 s
     assert Status.OK in [pipe.update(cam.read()).status for _ in range(5)]
     assert pipe.coordinates().object[0] == pytest.approx(1.7, abs=0.01)
+
+
+THINGS = {"pallet": s.euro_pallet_boxes(), "thùng": [s.Box((0.2, 0.0, 0.2), (0.4, 0.6, 0.4))],
+          "xe đẩy": [s.Box((0.45, 0.0, 0.875), (0.9, 0.6, 0.05))] + [s.Box((x, y, 0.425), (0.05, 0.05, 0.85))
+                                                                   for x in (0.025, 0.875) for y in (-0.275, 0.275)]}
+
+
+@pytest.mark.parametrize("thing", THINGS)
+def test_object_turned_by_hand_close_to_the_camera_is_found_again(thing):
+    """Vật cách 1,2 m bị xoay và đẩy đi nhanh tới mức mất dấu: không có odometry cũng phải tự nhận lại, không đòi lùi ra."""
+    boxes = THINGS[thing]
+    t = tp.template_from_boxes(boxes, thing)
+    pipe = pl.DockingPipeline(t, Mount(0.0, 0.0, 0.30, 0.0, 10.0), params=EstimatorParams.for_object(t))
+    cam, stamp = SyntheticCamera(1.2, 0.0, 5.0, boxes=boxes, mount=(0.0, 0.30, 10.0)), 0.0
+    near = 0.8 * max(t.bounds[1][:2] - t.bounds[0][:2])
+    for pose in ((1.2, 0.0, 5.0), (1.15, -0.12, -9.0), (near, 0.05, 6.0), (near + 0.1, -0.05, -6.0)):
+        cam.object_pose, cam._still = (*pose[:2], math.radians(pose[2])), None
+        for _ in range(8):
+            frame, stamp = cam.read(), stamp + 0.1
+            frame.stamp = stamp
+            det = pipe.update(frame)
+            fix = pipe.coordinates()
+        assert det.status == Status.OK, (pose, det.message)
+        assert fix.object == pytest.approx((*pose[:2], math.radians(pose[2])), abs=0.012)
+
+
+@pytest.mark.parametrize("thing", ["xe đẩy", "pallet"])
+def test_far_legs_are_not_taken_for_the_front_after_driving_in(thing):
+    """Không odometry, camera đi thẳng vào lòng vật: hai chân sau giống hệt hai chân trước, thà không báo gì."""
+    boxes = THINGS[thing]
+    t = tp.template_from_boxes(boxes, thing)
+    pipe = pl.DockingPipeline(t, Mount(0.0, 0.0, 0.20, 0.0, 5.0), params=EstimatorParams.for_object(t))
+    cam = SyntheticCamera(0.9, 0.0, 0.0, boxes=boxes, mount=(0.0, 0.20, 5.0))
+    for k, d in enumerate(np.arange(0.9, -0.45, -0.05)):
+        cam.object_pose, cam._still = (float(d), 0.0, 0.0), None
+        frame = cam.read()
+        frame.stamp = 0.1 * k
+        pipe.update(frame)
+        fix = pipe.coordinates()
+        assert fix is None or abs(fix.object[0] - d) < 0.2, (round(float(d), 2), fix.object)
+
+
+@pytest.mark.parametrize("yaw,lateral", [(3.6, -0.01), (3.6, 0.0), (-3.0, 0.05)])
+def test_wide_box_filling_the_picture_is_not_measured_sideways(yaw, lateral):
+    """Thùng rộng 80 cm, camera vào tới 30 cm: hai mép ra khỏi hình thì không biết lệch ngang, không được đoán."""
+    boxes, a = [s.Box((0.6, 0.0, 0.45), (1.2, 0.8, 0.9))], math.radians(yaw)
+    t = tp.template_from_boxes(boxes, "thùng rộng")
+    pipe = pl.DockingPipeline(t, Mount(0.0, 0.0, 0.20, 0.0, 5.0), params=EstimatorParams.for_object(t))
+    cam, seen = SyntheticCamera(boxes=boxes, mount=(0.0, 0.20, 5.0), seed=3), 0
+    for k, d in enumerate(np.arange(0.95, 0.22, -0.05)):
+        cam.object_pose = (d * math.cos(a) + lateral * math.sin(a), d * math.sin(a) - lateral * math.cos(a), a)
+        cam._still = None
+        frame = cam.read()
+        frame.stamp = 0.1 * k
+        if pipe.update(frame).status == Status.OK:
+            seen += 1
+            assert pipe.coordinates().object[:2] == pytest.approx(cam.object_pose[:2], abs=0.03), round(float(d), 2)
+    assert seen >= 9
 
 
 def test_coordinates_expire_when_object_should_be_visible(tpl):

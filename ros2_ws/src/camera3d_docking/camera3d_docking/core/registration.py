@@ -603,8 +603,9 @@ def _evaluate(S, T_ob, template, tree, nn, p, cols, camera_pos_base, iters, conv
     shift = np.array([0.0, p.obs_shift, 0.0])
     f_y = [_profile_cost(q + k * shift, template, tree, nn, c) for k in (-1, 1)]
     f_r = [_profile_cost(q @ rot_z(k * p.obs_yaw).T, template, tree, nn, c) for k in (1, -1)]
-    # Lệch ngang đã lấy từ hai mép thì chỉ còn phải hỏi góc xoay có quan sát được không.
-    asked = [f_r] if edges else [f_y, f_r]
+    # Lệch ngang đã lấy từ hai mép thì chỉ còn phải hỏi góc xoay có quan sát được không. Một mép thì chưa đủ: đứng sát
+    # thùng rộng, "mép" đó có khi là chỗ khung hình cắt ngang, và lệch ngang sai tới 20 cm.
+    asked = [f_r] if edges == 2 else [f_y, f_r]
     res.observability = float(min(min(f) for f in asked) - f0) / (c * c)
     res.observability_mean = float(min(sum(f) / 2 for f in asked) - f0) / (c * c)
     res.degenerate = bool(res.observability < p.min_observability)

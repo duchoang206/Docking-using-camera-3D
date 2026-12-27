@@ -306,7 +306,7 @@ class DockPoseEstimator:
         phía vẫn rõ và góc không nhảy. Nhiễu kiểu D435 làm mất dấu 4% số khung vì chuyện này. Lúc TÌM thì không
         nới: đã có lần nhận pallet lệch ngang 32 cm.
         """
-        if before is None or r.observability_mean < self.params.icp.min_observability:
+        if before is None or r.edges == 1 or r.observability_mean < self.params.icp.min_observability:
             return False
         return abs(pose2d(inv_T(before) @ r.T_base_obj)[2]) <= math.radians(self.params.quality.steady_yaw_deg)
 
@@ -346,12 +346,14 @@ class DockPoseEstimator:
         way, slope = way[known], slope[known]
         return len(way) > 0 and slope.min() > 0.0 and float(np.mean(slope > lowest[way])) > 0.5
 
-    def _one_row_off(self, r, eye, ends) -> bool:
+    def _one_row_off(self, r, eye, ends, wary: bool = False) -> bool:
         """Dời vật đi đúng một hàng chân thì không tia nào phản đối, mà cũng không gì chỉ hợp với chỗ này.
 
         Vừa bật lên thì xe đẩy đã ở sát, hoặc robot đang nằm trong lòng nó: chân trước ngoài tầm nhìn, hai chân sau khớp
         vào mẫu đẹp y như hai chân trước, nên xe đẩy bị báo ở xa hơn thật đúng 85 cm. Chỉ thấy một chân thì lệch ngang
         cũng nhầm như vậy. ``eye``: chỗ đặt cảm biến; ``ends``: tia đi sát từng điểm dừng ở đâu (``RayView.ends``).
+        ``wary``: camera vừa ở sát vật rồi mất dấu, có thể đã vào hẳn bên trong. Khi đó phải thấy rõ đây là hàng đầu:
+        các tia đi xuyên qua vật nếu vật ở gần hơn một hàng, hoặc dừng nhiều ở phần mà chỉ chỗ này mới có.
         """
         S, moves, only_here, only_there = self.template.rows(self.params.icp.coverage_min_z)
         if not len(moves):
@@ -363,6 +365,12 @@ class DockPoseEstimator:
         if through.sum() > max(8, 0.15 * (stop | through).sum()):
             return True                                  # nhìn xuyên qua chỗ đáng lẽ là chân sau (đúng chỗ: dưới 5%)
         for d, here, there in zip(moves, only_here, only_there):
+            if wary and d[0] > 0.0:
+                s, t = ray_stops(S, ends, r.T_base_obj @ make_T(np.eye(3), -d))
+                if (t.sum() > max(8, 0.25 * (s | t).sum()) or t[front].sum() > max(8, s[front].sum())
+                        or stop[here].sum() > max(0.25 * stop.sum(), 10 * through[here].sum())):
+                    continue
+                return True
             if stop[here].sum() > max(4, through[here].sum()):
                 continue                                 # có tia dừng ở phần chỉ chỗ này mới có
             x, *yz = eye + d
@@ -405,8 +413,9 @@ class DockPoseEstimator:
 
     # ------------------------------------------------------------------ xử lý 1 khung
     def process(self, points_base, camera_pos_base=None, prior_T_base_obj=None,
-                search: bool = True, view=None) -> Detection:
-        """``search=False``: chỉ bám quanh ``prior``, không tìm lại (xem ``front_in_view``).
+                search: bool = True, view=None, wary: bool = False) -> Detection:
+        """``search=False``: chỉ bám quanh ``prior``, không tìm lại (xem ``front_in_view``). ``wary``: vừa mất dấu khi
+        camera ở sát vật và không biết robot đã đi tiếp bao xa (xem ``_one_row_off``).
 
         ``view`` (``DepthFrame.view``): biết giới hạn khung hình thì vật cao đứng gần, đỉnh ở ngoài ảnh, vẫn đo được.
         Lidar (``LidarFrame.view``) còn cho biết từng tia dừng ở đâu.
@@ -522,7 +531,7 @@ class DockPoseEstimator:
             elif not lidar and self._deck_cut_by_view(best, cam, points_base, camera_pos_base):
                 status, msg = Status.LOW_QUALITY, "Mép trước vật nằm ngay mép dưới khung hình — lùi ra"
             elif self._one_row_off(best, cam, stops(view if hasattr(view, "ends") else
-                                                    RayView.of(points_base, camera_pos_base))):
+                                                    RayView.of(points_base, camera_pos_base)), wary):
                 status, msg = Status.LOW_QUALITY, ("Chỉ thấy một phần vật, chưa biết là chân trước hay chân sau — "
                                                    "lùi ra, hoặc dọn vật che")
         det = Detection(status, best.T_base_obj, best.cov_xyyaw, self._quality_dict(best), tm,

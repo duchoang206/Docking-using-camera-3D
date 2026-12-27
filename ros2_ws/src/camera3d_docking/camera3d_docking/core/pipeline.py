@@ -113,8 +113,7 @@ class DockingPipeline:
         self.kf.reset()
         self._T_base_obj = None          # phép đo gần nhất, dùng khi không có odometry
         self._stamp = self._now = None
-        self._blind = False
-        self._min_front = 0.0            # không odometry: chỉ nhận lại vật ở xa hơn mức này
+        self._blind = self._wary = False     # đang ở sát vật; đã mất dấu lúc ở sát vật (không odometry)
 
     def update(self, frame, odom=None, stride: int = 1) -> Detection:
         """Xử lý một ``DepthFrame``; ``odom`` là pose robot LÚC CHỤP khung đó."""
@@ -132,9 +131,10 @@ class DockingPipeline:
                 self._blind = self.estimator.front_distance(cam, prior) < self.estimator.size[:2].max()
             else:
                 self._blind = not self.estimator.front_in_view(P, cam, prior)
-        det = self.estimator.process(P, cam, prior, search=not self._blind, view=frame.view(self.T_est_opt))
+        det = self.estimator.process(P, cam, prior, search=not self._blind, view=frame.view(self.T_est_opt),
+                                     wary=self._wary and odom is None)
         if odom is None:
-            return self._without_odometry(det, cam, prior, frame.stamp)
+            return self._without_odometry(det, prior, frame.stamp)
         if det.status != Status.OK:
             return det
         T_fixed_est = T_from_xyz_yaw(odom[0], odom[1], 0.0, odom[2]) @ self.T_base_est
@@ -144,22 +144,14 @@ class DockingPipeline:
             self._stamp = frame.stamp
         return det
 
-    def _without_odometry(self, det, cam, prior, stamp) -> Detection:
+    def _without_odometry(self, det, prior, stamp) -> Detection:
         """Không biết robot đã đi bao xa, nên mất dấu ở gần thì vật tìm lại được có thể chỉ là hàng
-        khối phía sau: bắt robot lùi ra đủ xa rồi mới tin."""
-        est = self.estimator
+        khối phía sau: chỉ tin khi hình cho thấy rõ đó là hàng đầu (``wary``)."""
         if det.status == Status.OK:
-            if est.front_distance(cam, det.T_base_obj) >= self._min_front:
-                x, y, yaw = pose2d(self.T_base_est @ det.T_base_obj)
-                self._T_base_obj, self._stamp = T_from_xyz_yaw(x, y, 0.0, yaw), stamp
-                self._min_front = 0.0
-                return det
-            det.status = Status.BLIND
-            det.message = f"Mất dấu khi đã sát vật — lùi ra xa hơn {self._min_front:.1f} m để tìm lại"
+            x, y, yaw = pose2d(self.T_base_est @ det.T_base_obj)
+            self._T_base_obj, self._stamp, self._wary = T_from_xyz_yaw(x, y, 0.0, yaw), stamp, False
         elif prior is not None and stamp - self._stamp > min(self.hold, NO_ODOM_HOLD):
-            self._T_base_obj = None              # thôi bám, khung sau tìm lại từ đầu
-            if self._blind:                      # cấu trúc bên trong vật luôn gần hơn mức này
-                self._min_front = max(est.front_distance(cam, prior), 0.0) + float(est.size[0])
+            self._T_base_obj, self._wary = None, self._blind             # thôi bám, khung sau tìm lại từ đầu
         return det
 
     def _T_fixed_obj(self):
