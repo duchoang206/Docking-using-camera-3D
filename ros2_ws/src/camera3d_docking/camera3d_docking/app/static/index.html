@@ -16,7 +16,7 @@
     <span>Đo góc lệch</span>
   </a>
   <nav aria-label="Các phần của ứng dụng">
-    <a href="#do">Đo</a><a href="#vat">Vật</a><a href="#caidat">Cài đặt</a>
+    <a href="#do">Đo</a><a href="#vat">Vật</a><a href="#dokiem">Đo kiểm</a><a href="#caidat">Cài đặt</a>
   </nav>
   <p class="link" id="link" role="status"><i></i><span>Đang nối với máy đo</span></p>
 </header>
@@ -104,6 +104,69 @@
       </figure>
     </div>
   </form>
+</main>
+
+<main id="page-dokiem" class="check" hidden>
+  <form id="check-form" novalidate>
+    <h1>Đo kiểm bằng thước</h1>
+    <ol class="steps">
+      <li>Dán một vạch thẳng trên sàn ngay dưới mặt trước camera, vuông góc với hướng camera nhìn.</li>
+      <li>Đặt vật song song với vạch, ở giữa hình, cách vạch 1 đến 1,3 m, rồi bấm:
+        <span class="row"><button class="button" id="check-zero" type="button">Đặt mốc 0</button><span class="hint" id="check-zeroed"></span></span></li>
+      <li>Xoay hoặc dời vật, đo từ vạch tới vật rồi nhập vào đây.</li>
+    </ol>
+    <div class="how">
+      <fieldset class="modes"><legend>Cách lấy góc thật</legend>
+        <label><input type="radio" name="check-how" value="ruler" checked><span>Đo hai góc trước</span></label>
+        <label><input type="radio" name="check-how" value="angle"><span>Đã biết góc</span></label>
+      </fieldset>
+      <div class="grid" id="check-by-ruler"></div>
+      <div class="grid" id="check-by-angle" hidden></div>
+      <p class="truth" id="check-truth" role="status"></p>
+      <div class="grid" id="check-more"></div>
+      <div class="actions"><button class="button primary" id="check-go">Đo 100 khung hình</button></div>
+      <progress id="check-bar" aria-label="Số khung hình đã đo" hidden></progress>
+      <p class="said" id="check-said" role="status"></p>
+    </div>
+  </form>
+  <div class="look">
+    <figure class="camera">
+      <canvas id="check-view" role="img" aria-label="Hình từ camera hoặc lidar, viền cam là vật nhận ra được"></canvas>
+      <figcaption><span id="check-object"></span><span id="check-live"></span></figcaption>
+    </figure>
+    <figure class="sketch">
+      <svg viewBox="0 0 520 268" role="img" aria-label="Nhìn từ trên xuống: số 1 và 2 đo vuông góc từ vạch tới hai góc trước của vật, số 3 đo dọc theo vạch từ đường giữa camera tới tâm mặt trước vật">
+        <path class="axis" d="M230 262V30"/>
+        <path class="body" d="M148 112L355 68L343 10L136 54Z"/><path class="face" d="M148 112L355 68"/>
+        <path class="mid" d="M251.500 90V212"/>
+        <path class="tape" d="M20 212H500"/>
+        <path class="cam" d="M206 218h48v22h-48zM218 240l-7 14h38l-7-14"/>
+        <path class="dim" d="M148 118V206M144 126l4-8 4 8M144 198l4 8 4-8M355 74V206M351 82l4-8 4 8M351 198l4 8 4-8"/>
+        <path class="dim" d="M230 176H251.500"/>
+        <g><circle cx="148" cy="162" r="14"/><text x="148" y="167.500">1</text><circle cx="355" cy="142" r="14"/><text x="355" y="147.500">2</text>
+          <circle cx="275" cy="176" r="14"/><text x="275" y="181.500">3</text></g>
+        <text class="name" x="24" y="204">vạch trên sàn</text><text class="name" x="262" y="240">camera</text><text class="name" x="364" y="40">vật</text>
+      </svg>
+      <figcaption class="hint">Nhìn từ trên xuống, camera nhìn lên phía trên. Số 1 và 2 đo vuông góc với vạch, số 3 đo dọc theo vạch.</figcaption>
+    </figure>
+  </div>
+  <section class="results">
+    <h2>Các lần đo</h2>
+    <p id="check-empty" class="hint">Chưa đo lần nào.</p>
+    <p id="check-sum"></p>
+    <p id="check-advice" class="tip"></p>
+    <div class="table" id="check-table" tabindex="0" role="region" aria-label="Bảng các lần đo" hidden><table>
+      <thead><tr><th scope="col">Lần</th><th scope="col">Kết quả</th><th scope="col" class="n">Góc thật</th><th scope="col" class="n">Đo được</th>
+        <th scope="col" class="n">Góc sai</th><th scope="col" class="n">Dao động</th><th scope="col" class="n">Ngang sai</th><th scope="col" class="n">Nhận ra</th>
+        <th scope="col">Ghi chú</th><th scope="col"><span class="unseen">Bỏ lần đo</span></th></tr></thead>
+      <tbody id="check-rows"></tbody>
+    </table></div>
+    <p class="hint">Góc dương là xe phải xoay sang trái, góc âm là sang phải. Đạt khi góc sai không quá 0,5°, ngang sai không quá 5 mm và nhận ra vật ít nhất 99% số khung hình.</p>
+    <div class="actions" id="check-tools" hidden><a class="button" href="api/checks.csv" download>Tải bảng (.csv)</a>
+      <a class="button" href="api/backup.zip" download>Tải cả hình đã ghi (.zip)</a>
+      <button class="button danger" id="check-clear" type="button">Xóa hết</button></div>
+    <p class="hint" id="check-kept" hidden>Mỗi lần đo giữ lại 10 khung hình thật. File .zip dùng để chỉnh bộ nhận dạng rồi chấm lại trên đúng những hình đó.</p>
+  </section>
 </main>
 
 <main id="page-caidat" class="settings" hidden>

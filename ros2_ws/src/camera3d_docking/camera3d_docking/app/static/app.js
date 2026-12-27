@@ -1,23 +1,27 @@
-// Màn hình đo: nhận kết quả đẩy liên tục từ máy đo và vẽ ra. Hai màn hình kia nằm ở declare.js và settings.js.
+// Màn hình đo: nhận kết quả đẩy liên tục từ máy đo và vẽ ra. Ba màn hình kia ở declare.js, check.js và settings.js.
 import { $, api, icon, number, el } from "./util.js";
 import { drawPlan } from "./plan.js";
 import { openEditor, listObjects } from "./declare.js";
+import { openCheck, showCheckState } from "./check.js";
 import { openSettings, showSettingsState } from "./settings.js";
+
+const PAGES = ["do", "vat", "dokiem", "caidat"];
 
 let state = null, smooth = null, page = "";
 
-// ---- chuyển trang theo địa chỉ: #do, #vat, #vat/<mã>, #caidat
+// ---- chuyển trang theo địa chỉ: #do, #vat, #vat/<mã>, #dokiem, #caidat
 function route() {
   const [name, key] = location.hash.slice(1).split("/");
-  const next = ["vat", "caidat"].includes(name) ? name : "do";
+  const next = PAGES.includes(name) ? name : "do";
   if (next !== page) scrollTo(0, 0);
   page = next;
-  for (const p of ["do", "vat", "caidat"]) $("page-" + p).hidden = p !== page;
+  for (const p of PAGES) $("page-" + p).hidden = p !== page;
   for (const a of document.querySelectorAll(".top nav a")) {
     if (a.hash === "#" + page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
   if (page === "vat") openEditor(key || "");
   if (page === "caidat") openSettings();
+  if (page === "dokiem") openCheck();
   if (page === "do") fillObjects();
   if (state) show(state);                                    // máy đo đang bận dựng vật thì phải chờ mới có trạng thái mới
 }
@@ -83,7 +87,7 @@ async function showPicture() {
     const r = await fetch("/api/picture.png");
     if (!r.ok) return;
     const bitmap = await createImageBitmap(await r.blob());
-    const canvas = scanning ? $("scan-view") : $("view");
+    const canvas = $({ vat: "scan-view", dokiem: "check-view" }[page] ?? "view");
     if (canvas.clientWidth) paint(canvas, bitmap, scanning ? [] : outline, scanning);
     bitmap.close();
   } catch { /* máy đo vừa khởi động lại: khung sau vẽ tiếp */ } finally { fetching = false; }
@@ -120,6 +124,7 @@ function show(s) {
   link.className = "link " + (cam.ok ? "good" : "bad");
   link.lastElementChild.textContent = cam.ok ? `${cam.name}, ${number(cam.fps)} ${cam.lidar ? "vòng quét" : "hình"} mỗi giây` : s.title;
   if (page === "caidat") showSettingsState(s);
+  if (page === "dokiem") showCheckState(s);
   if (page === "vat") {
     $("scan-note").textContent = !cam.ok ? s.title : cam.lidar ? "Quét vật cần camera 3D. Dùng lidar thì khai báo bằng kích thước hoặc bản vẽ CAD."
       : "Vạch cam phải đi qua vật.";

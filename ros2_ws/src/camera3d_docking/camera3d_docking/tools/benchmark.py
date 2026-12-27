@@ -7,6 +7,7 @@ Chạy trên CHÍNH máy tính của robot để biết có đủ nhanh không:
     ros2 run camera3d_docking benchmark --scene solid      # KHÔNG có vật, chỉ có thùng đặc cùng cỡ
     ros2 run camera3d_docking benchmark --lidar 3d-16      # lidar thay cho camera (3d-16, 3d-32, livox, 2d)
     ros2 run camera3d_docking benchmark --d435 typical     # nhiễu sát camera RealSense D435 (good, typical, poor)
+    ros2 run camera3d_docking benchmark --do-kiem do-goc-lech.zip   # HÌNH THẬT đã ghi ở trang Đo kiểm, so với thước
 """
 from __future__ import annotations
 
@@ -28,6 +29,40 @@ def lidar_trial(pipe, lidar, scans: int = 10):
         det = pipe.update(frame)
         ms.append(1000 * (time.perf_counter() - t0))
     return det, ms[0], float(np.median(ms[1:]))
+
+
+def rescore(where) -> int:
+    """Đo lại các lần đo kiểm đã ghi hình bằng chương trình hiện tại, đặt cạnh kết quả lúc đo."""
+    from camera3d_docking.app import check
+
+    def show(r):
+        if r is None:
+            return "không còn hình"
+        error, std = check.vn(r["angle"]["error"], 2, True), check.vn(r["angle"]["std"], 2)
+        return f"{error or '?':>6}° ±{std or '?':<5} {100 * r['share']:3.0f}% {'đạt' if r['passed'] else '-':<3}"
+
+    print("Góc sai so với thước, độ dao động, tỷ lệ nhận ra vật\n"
+          f"{'lúc':<16} {'góc thật':>8} | {'lúc đo':<23} | {'bây giờ':<23} | vật, ghi chú")
+    pairs = []
+    for old, new in check.again(where):
+        true = check.vn(old["angle"]["true"], 2)
+        print(f"{old['time'][:16]:<16} {true + '°' if true else '?':>8} | {show(old):<23} | {show(new):<23} | "
+              f"{old['object']}{', ' + old['note'] if old['note'] else ''}")
+        if new is not None:
+            pairs.append((old, new))
+    if not pairs:
+        print("Chưa có lần đo kiểm nào kèm hình.")
+        return 1
+    judged = [(a, b) for a, b in pairs if a["passed"] is not None]
+    print("-" * 64 + f"\nĐạt: lúc đo {sum(a['passed'] for a, _ in judged)}/{len(judged)}, "
+          f"bây giờ {sum(bool(b['passed']) for _, b in judged)}/{len(judged)}")
+    errors = [(abs(a["angle"]["error"]), abs(b["angle"]["error"])) for a, b in pairs
+              if a["angle"]["error"] is not None and b["angle"]["error"] is not None]
+    if errors:
+        was, now = zip(*errors)
+        print(f"Góc sai trung bình: lúc đo {check.vn(sum(was) / len(was), 2)}°, bây giờ {check.vn(sum(now) / len(now), 2)}°; "
+              f"nhiều nhất: {check.vn(max(was), 2)}°, bây giờ {check.vn(max(now), 2)}°")
+    return 0
 
 
 def main(argv=None) -> int:
@@ -60,7 +95,11 @@ def main(argv=None) -> int:
     ap.add_argument("--d435", choices=list(LEVELS), help="nhiễu thành mảng, mép béo, lỗ như camera stereo thật, "
                     "thay cho nhiễu trắng: điều kiện tốt, thường, xấu")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--do-kiem", metavar="THƯ_MỤC|ZIP", help="chấm lại hình thật đã ghi ở trang Đo kiểm: thư mục dữ liệu của "
+                    "ứng dụng, hoặc file .zip tải từ trang đó")
     args = ap.parse_args(argv if argv is not None else sys.argv[1:])
+    if args.do_kiem:
+        return rescore(args.do_kiem)
 
     boxes = {"pallet": s.euro_pallet_boxes, "rack": s.rack_boxes, "vdock": s.v_dock_boxes}[args.object]()
     t0 = time.perf_counter()

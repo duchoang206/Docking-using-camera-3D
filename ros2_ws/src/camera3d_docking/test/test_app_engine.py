@@ -2,14 +2,18 @@
 import json
 import math
 import socket
+import threading
+import time
 
 import numpy as np
 import pytest
 
+from camera3d_docking.app import check
 from camera3d_docking.app.engine import Engine
 from camera3d_docking.app.objects import DeclarationError
 from camera3d_docking.cameras import CameraError
-from camera3d_docking.cameras.virtual import SyntheticCamera
+from camera3d_docking.cameras.virtual import ReplayCamera, SyntheticCamera
+from camera3d_docking.tools import benchmark
 
 DEMO = {"angle": 8, "lateral": 150, "distance": 1500}
 
@@ -297,3 +301,182 @@ def test_frame_rate_ignores_a_pause(tmp_path):
     run(e, 5)
     e.camera.k += 30                                                      # ba giây không có hình (đang dựng vật mới)
     assert run(e, 4)["camera"]["fps"] == pytest.approx(10.0, abs=0.2)
+
+
+# ---------------------------------------------------------------- đo kiểm bằng thước
+FACING = {"angle": 8, "lateral": 0, "distance": 1200}                   # xe đứng đúng trên đường tâm của vật
+
+
+def hooked(e, action):
+    """Chạy ``action(k)`` ngay trước khi camera trả khung thứ k."""
+    run(e, 2)
+    read, k = e.camera.read, iter(range(1, 1000))
+
+    def hook(timeout=2.0):
+        out = action(next(k))
+        return out if out is not None else read(timeout)
+
+    e.camera.read = hook
+    return e
+
+
+def test_check_compares_many_frames_with_the_ruler(tmp_path):
+    """Vật cách 1200 mm, xoay 8°, tâm mặt trước ở (1188, +167): hai góc trước cách camera 1133 và 1244 mm."""
+    e = engine(tmp_path, FACING)
+    run(e, 2)
+    row = e.check({"left": 1132.6, "right": 1244.0, "side": 167, "note": "thử"}, frames=12)
+    assert row["passed"] is True and row["frames"] == 12 and row["share"] == 1.0
+    assert row["angle"]["true"] == pytest.approx(8.0, abs=0.02) and abs(row["angle"]["error"]) < 0.4
+    assert abs(row["side"]["error"]) < 5 and abs(row["ahead"]["error"]) < 8
+    assert (row["object"], row["camera"], row["note"]) == ("Pallet EUR, vào cạnh 800", "Camera ảo", "thử")
+    assert e.checks()["rows"] == [row] and e.checks()["overview"]["passed"] == 1
+    assert run(e, 1)["checking"] is None
+    assert Engine(tmp_path, pace=False).checks()["rows"] == [row]        # mở lại ứng dụng vẫn còn bảng
+
+
+def test_check_measures_from_the_camera_wherever_it_sits_on_the_robot(tmp_path):
+    e = engine(tmp_path, {"angle": 0, "lateral": 0, "distance": 1200})
+    e.update("mount", {"x": 250})
+    run(e, 2)
+    assert e.check({"ahead": 1200}, frames=5)["ahead"]["error"] == pytest.approx(0, abs=6)
+
+
+def test_check_tells_how_far_it_has_got(tmp_path):
+    seen = []
+    e = engine(tmp_path, FACING)
+    hooked(e, lambda k: seen.append(e.state()["checking"]))
+    e.check({}, frames=5)
+    assert seen[1:] == [{"done": k, "frames": 5} for k in (1, 2, 3, 4)]
+
+
+def test_check_counts_the_frames_without_the_object(tmp_path):
+    e = engine(tmp_path, FACING)
+    run(e, 2)
+    empty = e.camera.read()
+    empty.depth = np.zeros_like(empty.depth)
+    row = hooked(e, lambda k: empty if k % 4 == 0 else None).check({"angle": 8}, frames=12)
+    assert row["share"] == 0.75 and row["passed"] is False and "9/12" in row["why"][0]
+
+
+def test_check_ends_at_once_when_the_camera_is_lost(tmp_path):
+    def pull(k):
+        if k == 3:
+            raise CameraError("Mất kết nối với camera")
+
+    e = hooked(engine(tmp_path), pull)
+    with pytest.raises(DeclarationError, match="giữa chừng"):
+        e.check({}, frames=10)
+    assert e.checks()["rows"] == [] and run(e, 2)["checking"] is None
+
+
+@pytest.mark.parametrize("change", [lambda e: e.update("mount", {"y": 40}), lambda e: e.zero(),
+                                    lambda e: e.update("demo", {"angle": 3}), lambda e: e.select("pallet-eur")])
+def test_check_ends_when_something_is_changed_meanwhile(tmp_path, change):
+    def meddle(k):
+        if k == 6:
+            change(e)
+
+    e = hooked(engine(tmp_path), meddle)
+    with pytest.raises(DeclarationError, match="vừa đổi"):
+        e.check({}, frames=30)
+    assert e.checks()["rows"] == []
+
+
+def test_only_one_check_at_a_time(tmp_path):
+    said = []
+
+    def second(k):
+        if not said:
+            said.append(1)
+            with pytest.raises(DeclarationError, match="Đang đo"):
+                e.check({}, frames=2)
+
+    e = hooked(engine(tmp_path), second)
+    assert e.check({}, frames=4)["frames"] == 4 and said
+
+
+def test_wrong_ruler_numbers_are_refused_before_measuring(tmp_path):
+    e = engine(tmp_path)
+    run(e, 1)
+    with pytest.raises(DeclarationError, match="cả hai góc"):
+        e.check({"left": 1000})
+    assert run(e, 1)["checking"] is None
+
+
+def test_checks_can_be_removed(tmp_path):
+    e = engine(tmp_path)
+    run(e, 2)
+    a, b = e.check({}, frames=2), e.check({}, frames=2)
+    e.remove_check(a["id"])
+    assert [r["id"] for r in e.checks()["rows"]] == [b["id"]]
+    e.remove_check()
+    assert e.checks()["rows"] == []
+
+
+def test_pictures_of_a_check_are_kept_to_score_newer_code(tmp_path, capsys):
+    """Hình thật của buổi đo là thứ quý nhất: sửa bộ nhận dạng xong phải chấm lại được trên đúng những hình đó."""
+    e = engine(tmp_path, FACING)
+    e.update("mount", {"x": 250})
+    run(e, 2)
+    row = e.check({"angle": 8, "side": 167, "note": "xoay 8 độ"}, frames=30)
+    assert len(ReplayCamera(tmp_path / "do-kiem" / f"{row['id']}.npz").depth) == 10
+    (old, new), = check.again(tmp_path)
+    assert old == row and new["frames"] == 10 and new["passed"] is True
+    assert new["ahead"]["mean"] == pytest.approx(row["ahead"]["mean"], abs=5)
+
+    with open(tmp_path / "mang-di.zip", "wb") as f:
+        e.backup(f)
+    assert benchmark.main(["--do-kiem", str(tmp_path / "mang-di.zip")]) == 0
+    said = capsys.readouterr().out
+    assert "xoay 8 độ" in said and "Đạt: lúc đo 1/1, bây giờ 1/1" in said
+
+    e.remove_check()
+    assert not any((tmp_path / "do-kiem").iterdir()) and list(check.again(tmp_path)) == []
+
+
+def test_checks_whose_pictures_are_gone_are_skipped_when_scoring_again(tmp_path):
+    e = engine(tmp_path, FACING)
+    run(e, 2)
+    row = e.check({"angle": 8}, frames=3)
+    (tmp_path / "do-kiem" / f"{row['id']}.npz").unlink()
+    assert list(check.again(tmp_path)) == [(row, None)]
+
+
+def test_changing_the_robot_output_does_not_disturb_a_check(tmp_path):
+    e = hooked(engine(tmp_path), lambda k: e.update("output", {"stop": 400}) and None if k == 3 else None)
+    assert e.check({}, frames=8)["frames"] == 8
+
+
+def test_check_without_a_camera_is_refused_at_once(tmp_path):
+    def nothing(kind, **_):
+        raise CameraError("không có")
+
+    e = Engine(tmp_path, pace=False)
+    e.open_camera = nothing
+    run(e, 1)
+    with pytest.raises(DeclarationError, match="Chưa thấy camera"):
+        e.check({"angle": 5})
+
+
+def test_check_with_the_measuring_thread_running(tmp_path):
+    e = engine(tmp_path, FACING)
+    e.start()
+    try:
+        while e.state()["pose"] is None:
+            time.sleep(0.05)
+        row = e.check({"angle": 8, "time": "2026-12-28 09:15:00"}, frames=6)
+    finally:
+        e.close()
+    assert row["frames"] == 6 and row["passed"] is True and row["time"] == "2026-12-28 09:15:00"
+
+
+def test_closing_the_app_frees_whoever_waits_for_a_check(tmp_path):
+    e = engine(tmp_path, FACING)
+    e.start()
+    while e.state()["pose"] is None:
+        time.sleep(0.05)
+    timer = threading.Timer(0.5, e.close)
+    timer.start()
+    with pytest.raises(DeclarationError, match="giữa chừng"):
+        e.check({}, frames=100000, timeout=20)
+    timer.join()

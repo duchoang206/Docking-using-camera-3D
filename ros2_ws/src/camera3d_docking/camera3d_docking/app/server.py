@@ -4,6 +4,9 @@ GET  /api/stream            trạng thái đẩy liên tục (Server-Sent Events
 GET  /api/state             trạng thái mới nhất
 GET  /api/pose              góc và tọa độ cho robot tự hỏi
 GET  /api/picture.png       ảnh độ sâu của khung mới nhất
+POST /api/check             đo kiểm bằng thước: left, right, side (mm) hoặc angle (độ), note; trả về khi đo đủ khung
+GET  /api/checks            các lần đo kiểm; /api/checks.csv là bảng mở được bằng Excel
+GET  /api/backup.zip        cả thư mục dữ liệu, kèm hình của các lần đo kiểm
 POST /api/camera/hello      chương trình chuyển hình giới thiệu camera, rồi gửi từng khung:
 POST /api/camera/frame      uint16 little-endian, mét = giá trị × scale
 POST /api/lidar/sweep       một vòng quét: kind (3d-16, 3d-32, livox, 2d), name, age (giây), columns; thân là float32
@@ -15,7 +18,9 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
+import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,15 +28,16 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 import numpy as np
 
-from . import objects
+from . import check, objects
 from .engine import SETTINGS
-from .objects import DeclarationError
+from .objects import DeclarationError, Field
 
 STATIC = Path(__file__).with_name("static")
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml"}
 MAX_JSON, MAX_BINARY = 1 << 20, 64 << 20
 MAX_PIXELS = 4_000_000
+FRAMES = Field("frames", "Số khung hình", check.FRAMES, 1, 1000, "khung")
 CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'"
 
 
@@ -122,17 +128,23 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(413, "Dữ liệu gửi lên quá lớn")
         return self.rfile.read(n)
 
-    def _reply(self, status: int, data: bytes, kind: str, headers: dict | None = None) -> None:
+    def _reply(self, status: int, data, kind: str, headers: dict | None = None) -> None:
+        """``data``: bytes, hoặc file đang mở (quá lớn để đọc hết vào bộ nhớ)."""
         self.send_response(status)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(len(data) if isinstance(data, bytes) else data.seek(0, os.SEEK_END)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", CSP)
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(data)
+        if isinstance(data, bytes):
+            self.wfile.write(data)
+        else:
+            data.seek(0)
+            shutil.copyfileobj(data, self.wfile)
+            data.close()
 
     def _error(self, status: int, message: str) -> None:
         self.close_connection = True             # thân yêu cầu có thể chưa đọc hết
@@ -185,6 +197,11 @@ class Handler(BaseHTTPRequestHandler):
         data, name = self.engine.recording(), "ghi-lidar.npz" if self.engine.lidar else "ghi-camera.npz"
         return data, "application/octet-stream", {"Content-Disposition": f'attachment; filename="{name}"'}
 
+    def _backup(self, **_):
+        file = tempfile.TemporaryFile()
+        self.engine.backup(file)
+        return file, "application/zip", {"Content-Disposition": 'attachment; filename="do-goc-lech.zip"'}
+
     def _objects(self, **_):
         specs = self.engine.store.all()
         for s in specs:                          # vật từ file thì phải mở file mới biết cỡ: để lúc mở xem
@@ -227,6 +244,18 @@ class Handler(BaseHTTPRequestHandler):
             self.engine.clear_zero()
         else:
             self.engine.zero()
+        return {}
+
+    def _check(self, body, **_):
+        d = _json(body)
+        return self.engine.check(d, int(FRAMES.read(d.get("frames", FRAMES.default))))
+
+    def _checks_csv(self, **_):
+        return check.table(self.engine.checks()["rows"]), "text/csv; charset=utf-8", {
+            "Content-Disposition": 'attachment; filename="do-kiem.csv"'}
+
+    def _remove_check(self, key="", **_):
+        self.engine.remove_check(key)
         return {}
 
     def _scan(self, body, **_):
@@ -320,6 +349,9 @@ ROUTES = [
     ("DELETE", f"/api/objects/{KEY}", Handler._delete), ("POST", "/api/preview", Handler._preview),
     ("POST", "/api/preview/file", Handler._preview_file),
     ("POST", "/api/select", Handler._select), ("POST", "/api/zero", Handler._zero),
+    ("POST", "/api/check", Handler._check), ("GET", "/api/checks", lambda h, **_: h.engine.checks()),
+    ("GET", r"/api/checks\.csv", Handler._checks_csv), ("DELETE", "/api/checks", Handler._remove_check),
+    ("DELETE", f"/api/checks/{KEY}", Handler._remove_check), ("GET", r"/api/backup\.zip", Handler._backup),
     ("POST", "/api/scan", Handler._scan), ("GET", "/api/settings", Handler._settings),
     ("POST", "/api/settings", Handler._change), ("POST", "/api/camera/hello", Handler._hello),
     ("POST", "/api/camera/frame", Handler._frame), ("POST", "/api/lidar/sweep", Handler._sweep),

@@ -1,5 +1,6 @@
 """Máy chủ web của ứng dụng: đường dẫn, dữ liệu vào ra, và các chặn an toàn."""
 import http.client
+import io
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -168,6 +170,40 @@ def test_zero_scan_and_settings(app):
     status, s = app("GET", "/api/settings")
     assert status == 200 and s["values"]["camera"]["kind"] == "synthetic" and s["fields"]["mount"][0]["label"]
     assert app("POST", "/api/settings", {"section": "demo", "values": {"angle": -12}})[1]["values"]["angle"] == -12
+
+
+def test_check_with_a_ruler_and_its_table(app):
+    app.engine.update("demo", {"angle": 8, "lateral": 0, "distance": 1200})
+    for _ in range(2):
+        app.engine.step()
+    status, before = app("GET", "/api/checks")
+    assert status == 200 and before == {"rows": [], "overview": before["overview"], "width_mm": 800}
+    status, row = app("POST", "/api/check", {"left": "1132,6", "right": 1244, "note": "xoay trái", "frames": 5})
+    assert status == 200 and row["frames"] == 5 and row["passed"] is True and row["angle"]["true"] == pytest.approx(8, abs=0.02)
+    status, wrong = app("POST", "/api/check", {"left": 1100})
+    assert status == 400 and "cả hai góc" in wrong["error"]
+    assert app("POST", "/api/check", {"frames": 0})[0] == 400
+    app("POST", "/api/check", {"frames": 2})
+    status, after = app("GET", "/api/checks")
+    assert [r["frames"] for r in after["rows"]] == [5, 2] and after["overview"]["runs"] == 2
+    status, headers, data = app.raw("GET", "/api/checks.csv")
+    assert status == 200 and headers["Content-Disposition"] == 'attachment; filename="do-kiem.csv"'
+    assert headers["Content-Type"].startswith("text/csv") and "xoay trái" in data.decode("utf-8-sig")
+    assert app("DELETE", f"/api/checks/{row['id']}")[0] == 200 and len(app("GET", "/api/checks")[1]["rows"]) == 1
+    assert app("DELETE", "/api/checks")[0] == 200 and app("GET", "/api/checks")[1]["rows"] == []
+
+
+def test_everything_measured_leaves_in_one_file(app, tmp_path):
+    """Trong Docker, dữ liệu nằm ở chỗ khó lấy ra: trang phải tải được hết về một file, giải nén ra là dùng được."""
+    app.engine.step()
+    row = app("POST", "/api/check", {"frames": 2})[1]
+    status, headers, data = app.raw("GET", "/api/backup.zip")
+    assert status == 200 and headers["Content-Type"] == "application/zip"
+    assert headers["Content-Disposition"] == 'attachment; filename="do-goc-lech.zip"'
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert {"do-kiem.json", "settings.json", "objects/pallet-eur.json", f"do-kiem/{row['id']}.npz"} <= set(z.namelist())
+        z.extractall(tmp_path / "may-khac")
+    assert Engine(tmp_path / "may-khac", pace=False).checks()["rows"] == [row]
 
 
 def test_pose_for_robots(app):

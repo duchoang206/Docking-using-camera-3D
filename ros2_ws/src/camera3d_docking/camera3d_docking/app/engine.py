@@ -11,8 +11,10 @@ import json
 import math
 import threading
 import time
+import zipfile
 from collections import deque
-from dataclasses import replace
+from contextlib import suppress
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +32,7 @@ from ..core.geometry import R_LINK_FROM_OPTICAL, T_from_xyz_yaw, inv_T, pose2d, 
 from ..core.lidar import MODELS, LidarFrame, LidarPipeline
 from ..core.pipeline import DockingPipeline
 from ..tools.live import Links
-from . import objects, picture, scan
+from . import check, objects, picture, scan
 from .objects import DeclarationError, Field, ObjectStore
 
 
@@ -71,10 +73,11 @@ ADVICE = {
                                                   "vào đây."),
     "NO_FLOOR": ("Chưa thấy mặt sàn", "Chúc camera xuống để thấy sàn trước vật, hoặc tự nhập độ cao camera "
                                       "trong phần Cài đặt."),
-    Status.NO_POINTS.value: ("Chưa thấy vật", "Đặt vật trước camera, cách 0,5 đến 3 m."),
-    Status.NOT_FOUND.value: ("Chưa thấy vật", "Hướng camera vào mặt trước vật, cách 0,5 đến 3 m."),
+    Status.NO_POINTS.value: ("Chưa thấy vật", "Đặt vật trước camera, cách 0,5 đến 2,5 m, tốt nhất khoảng 1,2 m."),
+    Status.NOT_FOUND.value: ("Chưa thấy vật", "Hướng camera vào mặt trước vật, cách 0,5 đến 2,5 m, tốt nhất khoảng "
+                                                  "1,2 m."),
     Status.LOW_QUALITY.value: ("Thấy vật nhưng chưa khớp khai báo", "Kiểm tra kích thước đã khai, để vật cách đồ xung "
-                                                                     "quanh ít nhất 6 cm, và lùi ra nếu đứng quá gần."),
+                                                                     "quanh ít nhất 10 cm, và lùi ra nếu đứng quá gần."),
     Status.DEGENERATE.value: ("Chưa đủ để tính góc", "Đưa cả mặt trước của vật vào hình."),
     Status.AMBIGUOUS.value: ("Có hai vật giống nhau", "Xoay camera để trong hình chỉ còn một vật."),
     Status.BLOCKED.value: ("Hốc càng bị bịt", "Vật trước mặt là khối đặc hoặc hốc pallet có đồ chắn."),
@@ -204,7 +207,8 @@ class Engine:
         self._floor = None                                 # (roll, pitch, độ cao) tính từ sàn
         self._off_level = 0
         self._poses, self._frames = deque(maxlen=12), deque(maxlen=40)
-        self._scan = None
+        self._scan = self._check = None
+        self._log = check.CheckLog(data_dir)
         self._seq, self._last = 0, None
         self._state, self._picture = {}, (0, b"")
         self._link_error = ""
@@ -262,6 +266,14 @@ class Engine:
         (save_scans if isinstance(frames[0], LidarFrame) else save_recording)(out, frames)
         return out.getvalue()
 
+    def backup(self, file) -> None:
+        """Ghi cả thư mục dữ liệu (vật, cài đặt, các lần đo kiểm kèm hình) thành một file .zip."""
+        root = self.settings.path.parent
+        with zipfile.ZipFile(file, "w") as z:              # hình đã nén sẵn, nén nữa chỉ tốn thời gian
+            for path in sorted(p for p in root.rglob("*") if p.is_file() and p.suffix != ".zip"):
+                with suppress(FileNotFoundError):          # vừa bị xóa trong lúc đang gói
+                    z.write(path, path.relative_to(root).as_posix())
+
     def update(self, section: str, values: dict) -> dict:
         with self._lock:
             new = self.settings.check(section, values)
@@ -276,6 +288,8 @@ class Engine:
             if section == "demo" and isinstance(self.camera, Demo):
                 self.camera.place(**new)
             if changed:
+                if section != "output":
+                    self._end_check()
                 self._todo |= {"camera": {"camera"}, "mount": {"level", "pipe"}, "output": {"links", "pipe"}}.get(
                     section, set())
             return new
@@ -288,6 +302,7 @@ class Engine:
             objects.build(spec, self.store.file(key))        # hỏng thì báo ngay, giữ vật đang đo
             self.settings["object"] = key
             self.settings.save()
+            self._end_check()
             self._todo.add("object")
 
     def save_object(self, spec: dict, file: tuple | None = None) -> dict:
@@ -295,6 +310,7 @@ class Engine:
         with self._lock:
             spec = self.store.save(spec, file)
             if spec["id"] == self.selected:
+                self._end_check()
                 self._todo.add("object")
             return spec
 
@@ -303,6 +319,7 @@ class Engine:
             if len(self.store.all()) <= 1:
                 raise DeclarationError("Phải còn ít nhất một vật")
             self.store.delete(key)
+            self._end_check()
             self._todo.add("object")
 
     def zero(self) -> None:
@@ -327,6 +344,7 @@ class Engine:
     def _move_camera(self, **values) -> None:
         self.settings["mount"] = self.settings.check("mount", {**self.settings["mount"], **values})
         self.settings.save()
+        self._end_check()
         self._todo.add("pipe")
 
     def scan(self, name: str, timeout: float = 30.0) -> dict:
@@ -348,6 +366,48 @@ class Engine:
         if isinstance(job["result"], Exception):
             raise job["result"]
         return job["result"]
+
+    # ------------------------------------------------------------------ đo kiểm bằng thước
+    def check(self, ruler: dict, frames: int = check.FRAMES, timeout: float = 60.0) -> dict:
+        """Đo ``frames`` khung hình liền nhau rồi so với số đo bằng thước (xem ``check.truth``); chờ tới khi xong."""
+        with self._lock:
+            if self._check is not None:
+                raise DeclarationError("Đang đo, chờ một chút")
+            if self.frame is None:
+                raise DeclarationError(f"{self._state['title']}: chưa đo được")
+            true = check.truth(ruler, 1000 * float(self.model.size[0]))
+            job = self._check = {"poses": [], "frames": frames, "done": threading.Event(), "error": "", "pictures": [],
+                                 "every": max(1, frames // check.KEEP), "mount": None}
+            row = {"time": str(ruler.get("time") or time.strftime("%Y-%m-%d %H:%M:%S"))[:19], "object": self.spec["name"],
+                   "camera": self.camera.name, "note": str(ruler.get("note") or "").strip()[:200], "spec": self.spec}
+        end = time.monotonic() + timeout
+        while self._thread is None and not job["done"].is_set() and time.monotonic() < end:
+            self.step()
+        if not job["done"].wait(max(0.0, end - time.monotonic())):
+            self._end_check("Đo quá lâu mà chưa đủ khung hình: xem lại camera")
+        if job["error"]:
+            raise DeclarationError(job["error"])
+        kept = self._log.keep(job["pictures"])             # nén hình mất nửa giây: ở ngoài khóa để luồng đo khỏi chờ
+        with self._lock:
+            return self._log.add({**kept, **row, "mount": job["mount"], **check.summarize(job["poses"], true)})
+
+    def checks(self) -> dict:
+        """Các lần đo kiểm, cũ trước mới sau, kèm bề rộng (mm) của vật đang đo."""
+        with self._lock:
+            rows, width = self._log.all(), round(1000 * float(self.model.size[0]), 1) if self.model else None
+        return {"rows": rows, "overview": check.overview(rows), "width_mm": width}
+
+    def remove_check(self, key: str = "") -> None:
+        """Bỏ một lần đo khỏi bảng; không nói lần nào thì bỏ hết."""
+        with self._lock:
+            self._log.remove(key) if key else self._log.clear()
+
+    def _end_check(self, error: str = "Vật, camera hoặc cài đặt vừa đổi giữa lúc đo: lần đo này bỏ, hãy đo lại") -> None:
+        with self._lock:
+            job, self._check = self._check, None
+            if job is not None:
+                job["error"] = error
+                job["done"].set()
 
     # ------------------------------------------------------------------ luồng đo
     def _run(self) -> None:
@@ -432,6 +492,7 @@ class Engine:
         return False
 
     def _close_camera(self) -> None:
+        self._end_check("Camera ngừng gửi hình giữa chừng: lần đo này bỏ, hãy đo lại")
         if self.camera is not None and self.camera is not self.remote:
             try:
                 self.camera.close()
@@ -539,6 +600,17 @@ class Engine:
                                      for s in (title, advice, detail))
         advice = advice or detail
         now = self.clock()
+        with self._lock:
+            job = self._check
+            if job is not None and view is not None:
+                if self.lidar is None and len(job["poses"]) % job["every"] == 0:
+                    job["pictures"].append(self._frames[-1])
+                job["poses"].append(None if fix is None or status != Status.OK.value
+                                    else check.from_camera(fix.object, self.settings["mount"]["x"] / 1000))
+                if len(job["poses"]) >= job["frames"]:
+                    self._check = None
+                    job["mount"] = asdict(self._mount()) if self.pipe is not None else None
+                    job["done"].set()
         gaps = np.diff([f.stamp for f in list(self._frames)[-10:]])
         fps = 1 / max(float(np.median(gaps)), 1e-3) if len(gaps) else 0.0
         shown = self.frame if status == "PREPARING" else view                  # đang dựng vật mới: giữ hình đang có
@@ -552,7 +624,8 @@ class Engine:
                        "points": len(self._frames[-1].points) if self.lidar and self._frames else 0},
             "object": {"id": self.spec["id"], "name": self.spec["name"]} if self.model else None,
             "mount": {"auto": mount["auto"], "zeroed": bool(mount["yaw"] or mount["y"])},
-            "ms": round(ms, 1), "link_error": self._link_error, "scanning": self._scan is not None}
+            "ms": round(ms, 1), "link_error": self._link_error, "scanning": self._scan is not None,
+            "checking": None if job is None else {"done": len(job["poses"]), "frames": job["frames"]}}
         robot = {"ok": False, "status": status}
         if self.pipe is not None and view is not None:
             m = self._mount()
