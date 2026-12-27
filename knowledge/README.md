@@ -137,6 +137,10 @@ Phần màu cam là mặt trước, mặt quay về camera. Đây là phần quy
 
 Chụp khi chạy thẳng trên Windows với camera ảo. Bấm vào hình để xem lớn.
 
+<a href="ung-dung/do-kiem.png"><img src="ung-dung/do-kiem.png" alt="Trang Đo kiểm: so số đo của camera với thước" width="560"></a>
+
+Trang Đo kiểm: nhập số đo bằng thước, ứng dụng đo 100 khung hình rồi báo sai bao nhiêu. Góc 0,5° và 1° bị báo thiếu khoảng 0,1°, vì điểm được gom theo ô 2 cm trước khi khớp.
+
 <!-- GIAO_DIEN -->
 | | | |
 |---|---|---|

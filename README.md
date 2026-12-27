@@ -11,9 +11,9 @@ Cắm camera 3D hoặc nối lidar, khai báo kích thước của vật, ứng 
 - **Máy tính:** Windows 10/11 hoặc Ubuntu, chạy trong Docker. Windows chưa có Docker vẫn chạy được.
 
 > [!IMPORTANT]
-> Mọi con số trong tài liệu này đo trên dữ liệu mô phỏng có nhiễu giống camera stereo và lidar. Ứng dụng chưa được thử với camera, lidar và robot thật. Trước khi cho xe tự chạy, hãy so kết quả với thước theo [mục Kiểm tra bằng thước](#kiểm-tra-bằng-thước-trước-khi-cho-xe-chạy).
+> Mọi con số trong tài liệu này đo trên dữ liệu mô phỏng có nhiễu giống camera stereo và lidar. Ứng dụng chưa được thử với camera, lidar và robot thật. Trước khi cho xe tự chạy, hãy so kết quả với thước theo [mục Đo kiểm bằng thước](#bước-6-đo-kiểm-bằng-thước-trước-khi-cho-xe-chạy).
 
-**Mục lục:** [Cài đặt](#cài-đặt) · [Hướng dẫn sử dụng](#hướng-dẫn-sử-dụng) · [Nối với robot](#bước-5-nối-với-robot) · [Dùng lidar](#dùng-lidar-thay-cho-camera) · [Khi chưa nhận ra vật](#khi-ứng-dụng-chưa-nhận-ra-vật) · [Độ chính xác](#độ-chính-xác) · [Giới hạn](#giới-hạn) · [Docking, ROS 2, Nav2](#tự-lái-vào-vật-pid-ros-2-nav2) · [Cách hoạt động](#cách-hoạt-động) · [Dành cho lập trình viên](#dành-cho-lập-trình-viên)
+**Mục lục:** [Cài đặt](#cài-đặt) · [Hướng dẫn sử dụng](#hướng-dẫn-sử-dụng) · [Nối với robot](#bước-5-nối-với-robot) · [Đo kiểm bằng thước](#bước-6-đo-kiểm-bằng-thước-trước-khi-cho-xe-chạy) · [Dùng lidar](#dùng-lidar-thay-cho-camera) · [Khi chưa nhận ra vật](#khi-ứng-dụng-chưa-nhận-ra-vật) · [Độ chính xác](#độ-chính-xác) · [Giới hạn](#giới-hạn) · [Docking, ROS 2, Nav2](#tự-lái-vào-vật-pid-ros-2-nav2) · [Cách hoạt động](#cách-hoạt-động) · [Dành cho lập trình viên](#dành-cho-lập-trình-viên)
 
 ---
 
@@ -87,7 +87,7 @@ Docker trên Windows không đọc được camera cắm USB. Vì vậy trên Wi
 | Chạy thẳng trên Windows dù có Docker | `.\start.bat -NoDocker` |
 | Đổi cổng 8765 | Đặt biến `PORT` trước khi chạy |
 | Cập nhật bản mới | `git pull` rồi chạy lại `start.bat` hoặc `./start.sh` |
-| Chép vật đã khai báo sang máy khác | Windows: thư mục `do-goc-lech` trong thư mục người dùng. Ubuntu: Docker volume `do-goc-lech_data` |
+| Chép vật đã khai báo sang máy khác | Mở <http://localhost:8765/api/backup.zip> để tải hết về một file. Dữ liệu nằm ở thư mục `do-goc-lech` trong thư mục người dùng (Windows) hoặc Docker volume `do-goc-lech_data` (Ubuntu) |
 
 ```powershell
 $env:BIND = "0.0.0.0"; .\start.bat
@@ -105,11 +105,12 @@ Giao diện không có mật khẩu: chỉ mở cho máy khác trong mạng nộ
 
 ### Bước 1. Đặt camera
 
-![Cách đặt camera: cao 150 đến 500 mm, chúc xuống 5 đến 15 độ, cách vật 0,5 đến 3 m](knowledge/ung-dung/dat-camera.png)
+![Cách đặt camera: cao 150 đến 500 mm, chúc xuống 5 đến 15 độ, cách vật 0,5 đến 2,5 m](knowledge/ung-dung/dat-camera.png)
 
 - Gắn cứng vào xe, nhìn thẳng về phía trước, thấy trọn mặt trước của vật.
 - Phải thấy được **mặt sàn** trước vật. Ứng dụng dựa vào sàn để tự tính độ cao và độ nghiêng của camera, bạn không phải đo.
-- Vật đứng cách đồ khác ít nhất **6 cm** ở hai bên. Riêng pallet thì chồng hàng bên cạnh cách 3 cm vẫn được.
+- Đo chuẩn nhất khi mặt trước vật cách camera **1 đến 1,3 m**. Xa hơn 1,7 m thì camera thật nhiễu nhiều, số dao động mạnh.
+- Để trống ít nhất **10 cm** hai bên vật. Đồ khác đứng sát hơn thì ứng dụng hay từ chối.
 
 ### Bước 2. Khai báo vật
 
@@ -156,8 +157,8 @@ Trên giao diện, chiều được ghi bằng chữ ("Xoay xe sang trái"), cò
 
 Camera lắp lệch 1° thì mọi kết quả lệch theo 1°, tức sai ngang 2,6 cm khi đứng cách vật 1,5 m. Chỉ cần sửa một lần:
 
-1. Đưa xe đứng thẳng và đúng tâm một vật đã khai báo, dùng thước đo hai bên cho bằng nhau.
-2. Bấm **Đặt chỗ này làm mốc 0**.
+1. Đưa xe đứng thẳng và đúng tâm một vật đã khai báo, cách 1 đến 1,3 m, dùng thước đo hai bên cho bằng nhau.
+2. Bấm **Đặt chỗ này làm mốc 0**, giữ yên xe và vật vài giây trong lúc ứng dụng đo 30 khung hình.
 
 Góc và lệch ngang tại chỗ đó về 0, từ đó mọi kết quả được bù phần lắp lệch. Lắp lại camera thì làm lại bước này.
 
@@ -220,11 +221,34 @@ Vài điều cần biết khi nối:
 - Camera không nằm giữa xe thì điền *Nằm trước tâm xe*, *Nằm bên trái tâm xe* trong **Cài đặt**, mọi số sẽ tính từ tâm xe.
 - Ứng dụng không tránh vật cản. Xe phải có nút dừng khẩn và cảm biến an toàn riêng.
 
-### Kiểm tra bằng thước trước khi cho xe chạy
+### Bước 6. Đo kiểm bằng thước trước khi cho xe chạy
 
-1. Đặt vật thẳng và đúng tâm, cách camera 1500 mm theo thước. Kết quả phải gần 0°, 0 mm, 1500 mm.
-2. Kê vật xoay một góc biết trước: với vật rộng 800 mm, giữ yên một góc trước, đẩy góc kia lùi 70 mm là 5°, lùi 139 mm là 10°.
-3. Thử ở 800, 1500, 2500 mm và cả hai chiều xoay. Sai quá 1° hoặc 15 mm thì xem [mục dưới](#khi-ứng-dụng-chưa-nhận-ra-vật) trước khi cho xe chạy.
+Trang **Đo kiểm** so số ứng dụng đo được với số bạn đo bằng thước, qua 100 khung hình liền nhau, rồi lưu thành bảng.
+
+![Trang Đo kiểm: nhập số đo bằng thước, ứng dụng báo góc sai bao nhiêu](knowledge/ung-dung/do-kiem.png)
+
+1. Dán một vạch băng dính thẳng trên sàn, ngay dưới mặt trước camera và vuông góc với hướng camera nhìn.
+2. Đặt vật song song với vạch, ở giữa hình, cách vạch 1 đến 1,3 m. Bấm **Đặt mốc 0** và giữ yên vài giây.
+3. Xoay hoặc dời vật. Đo từ vạch tới góc trước bên trái, rồi tới góc trước bên phải, cả hai đo vuông góc với vạch. Nhập hai số đó, ứng dụng tự tính góc thật.
+4. Bấm **Đo 100 khung hình**. Làm lại với các góc và chỗ lệch khác.
+
+Nên đo đủ các chỗ sau, mỗi chỗ một lần, cả hai chiều:
+
+| Kê vật | Với vật rộng 800 mm, hai góc trước chênh nhau |
+|---|---|
+| Thẳng, đúng tâm | 0 mm |
+| Dời ngang 20 mm, rồi 40 mm | 0 mm |
+| Xoay 0,5°, rồi 1° | 7 mm, 14 mm |
+| Xoay 5°, rồi 10° | 70 mm, 139 mm |
+| Lấy vật ra, đặt một **vật khác** vào | Chọn **Vật khác** trên trang: đạt khi không khung hình nào nhận ra |
+
+Một lần đo **đạt** khi góc sai không quá 0,5°, ngang sai không quá 5 mm và nhận ra vật ở ít nhất 99% số khung hình. Đó là mức hãng Hikrobot đặt ra cho phần nhận dạng pallet của họ. Thước dây sai 1 mm ở mỗi đầu thì góc thật đã sai 0,1°, nên đừng tin chênh lệch nhỏ hơn thế.
+
+- Mọi lần cùng lệch về một phía: camera lắp hơi xoay, đặt lại mốc 0. Trang này tự nhắc.
+- Góc đúng số nhưng ngược dấu: nhập nhầm bên trái, bên phải.
+- Không đạt vì nhận ra quá ít: xem [mục dưới](#khi-ứng-dụng-chưa-nhận-ra-vật).
+
+Đo xong bấm **Tải bảng (.csv)** để mở bằng Excel, và **Tải cả hình đã ghi (.zip)** để giữ lại: trong đó có hình thật của từng lần đo. Sửa bộ nhận dạng xong thì chấm lại trên đúng những hình đó bằng lệnh ở [mục lập trình viên](#dành-cho-lập-trình-viên).
 
 ---
 
@@ -313,8 +337,8 @@ Cách xử lý dữ liệu lidar, độ chính xác từng loại và các chỗ
 |---|---|---|
 | Chưa thấy camera hoặc lidar | Dây, cổng USB, hoặc chương trình khác đang giữ camera | Cổng USB 3 và dây đi kèm máy; đóng RealSense Viewer; trên Windows để cửa sổ `start.bat` mở. Với lidar: để `lidar_bridge` chạy |
 | Chưa thấy mặt sàn | Camera nhìn ngang, hoặc sàn bóng, sàn đen | Chúc camera xuống. Vẫn không được thì bỏ chọn *Tự tính độ cao* trong **Cài đặt** và nhập số đo |
-| Chưa thấy vật | Vật quá gần, quá xa, hoặc ngoài khung hình | Để vật cách 0,5 đến 3 m, thấy trọn mặt trước |
-| Thấy vật nhưng chưa khớp khai báo | Kích thước khai sai, vật bị che, có đồ đứng sát hai bên, hoặc đứng quá gần | Đo lại mặt trước; để trống 6 cm hai bên; lùi ra; hoặc quét bằng camera |
+| Chưa thấy vật | Vật quá gần, quá xa, hoặc ngoài khung hình | Để vật cách 0,5 đến 2,5 m, tốt nhất khoảng 1,2 m, thấy trọn mặt trước |
+| Thấy vật nhưng chưa khớp khai báo | Kích thước khai sai, vật bị che, có đồ đứng sát hai bên, hoặc đứng quá gần | Đo lại mặt trước; để trống 10 cm hai bên; lùi ra; hoặc quét bằng camera |
 | Chưa đủ để tính góc | Chỉ thấy một phần mặt phẳng, không thấy mép trái, mép phải | Lùi ra cho thấy cả hai mép |
 | Có hai vật giống nhau | Hai vật cùng loại trong hình, cách nhau không rõ vật nào | Xoay camera để chỉ còn một vật |
 | Hốc càng bị bịt | Trước mặt là thùng đặc, hoặc hốc pallet có đồ chắn | Đúng là pallet thì dọn hốc càng; là thùng thì khai lại loại *Thùng* |
@@ -357,6 +381,16 @@ Góc nhảy lung tung hoặc hình nhiều lỗ đen: tránh nắng chiếu th�
 
 Những lần không nhận được, ứng dụng báo lý do và không đưa ra số nào. Vật càng hẹp thì góc càng khó đo, thùng 15 cm từng có lần sai 4,5°; vật rất rộng đứng gần thì hai mép ra khỏi hình nên lệch ngang kém đi.
 
+**Với nhiễu sát camera RealSense D435.** Hai bảng trên dùng nhiễu trắng, còn camera thật nhiễu thành từng mảng và có lỗ. Bảng này dựng lại kiểu nhiễu đó cho ba loại pallet ở nhiều vị trí, mức 95% số lần không vượt quá, theo khoảng cách:
+
+| Cách camera | Nhận ra | Sai góc, mỗi khung hình | Sai góc, trung bình 6 khung |
+|---|---|---|---|
+| 0,9 đến 1,3 m | 100% | 0,4° | 0,3° |
+| 1,3 đến 1,7 m | 97% | 0,7° | |
+| 1,7 đến 2,4 m | 86% | 2,2° | |
+
+Đó là điều kiện thường gặp. Pallet sẫm màu, bóng hoặc nắng chiếu vào thì ở 0,9 đến 1,3 m vẫn nhận ra 100% nhưng sai tới 0,7° mỗi khung.
+
 **Bằng lidar.** Pallet EUR đứng một mình, cách 1,5 m, xoay tới 20°, xe đứng yên. Hai cột cuối là mức mà 95% số lần không vượt quá.
 
 | Lidar | Nhận ra | Góc | Lệch ngang | Khoảng cách |
@@ -373,16 +407,16 @@ Theo từng khoảng cách, khi có đồ xung quanh và với vật khác: [tà
 - **Đưa nhầm vật:** khai báo pallet, kệ hoặc trạm sạc nhưng trước camera là thùng đặc, tường, góc tường, hai thùng đặt cạnh nhau hay một vật khác trong ba loại đó. 960 lần thử, không lần nào nhận nhầm.
 - **Đứng gần 0,7 đến 1,3 m,** khi đỉnh vật đã ra ngoài khung hình (bàn, kệ cao 2 m, hai loại xe đẩy, pallet): đúng 360/360 lần.
 - **Tự lái vào pallet có hàng, chồng hàng khác ở hai bên cách 5 cm:** 10/10 lần tới đích với mỗi luật lái, lúc dừng lệch ngang dưới 1 mm và góc dưới 0,3°, theo hướng đi còn hụt 7 đến 16 mm. Xe trong mô phỏng có trễ và odometry trôi, nhưng bánh không trượt và sàn phẳng, nên xe thật sẽ kém hơn.
-- **Tốc độ:** 20 đến 45 ms mỗi khung trên laptop Intel i5-11400H, không dùng card đồ họa. Lần tìm đầu tiên mất 0,2 đến 0,5 giây.
+- **Tốc độ:** khoảng 25 ms mỗi khung trên laptop Intel i5-11400H, không dùng card đồ họa. Lần tìm đầu tiên mất 0,2 đến 0,5 giây.
 
 ---
 
 ## Giới hạn
 
 - Góc lệch đo trong khoảng **±45°**. Vật tròn không có góc để đo.
-- Khoảng cách **0,5 đến 3 m**. Càng xa nhiễu càng lớn.
+- Khoảng cách **0,5 đến 2,5 m**, chuẩn nhất ở 1 đến 1,3 m. Càng xa nhiễu càng lớn.
 - Phải thấy sàn, hoặc tự nhập độ cao và độ nghiêng của camera.
-- Vật phẳng (thùng, tủ) xác định lệch ngang nhờ mép trái và mép phải, nên đồ khác phải cách ít nhất 6 cm. Hai thùng giống nhau để sát nhau thì không phân biệt được.
+- Vật phẳng (thùng, tủ) xác định lệch ngang nhờ mép trái và mép phải, nên đồ khác phải cách ít nhất 10 cm. Hai thùng giống nhau để sát nhau thì không phân biệt được.
 - Lúc bắt đầu, vật cần đo phải nằm trọn trong hình. Nếu nó ở ngay dưới chân camera mà phía sau có một vật giống hệt, ứng dụng sẽ đo vật phía sau. Nhìn đường viền trên ảnh để biết đang đo vật nào.
 - Pallet khai sai bề rộng tới 5 cm vẫn được nhận, lệch ngang sai tới 2 cm. Sai từ 10 cm thì bị từ chối.
 - Mảnh gỗ rộng 5 đến 10 cm nằm trong hốc càng **không** được phát hiện. Đừng dùng ứng dụng thay cho cảm biến an toàn.
@@ -467,7 +501,9 @@ cd ros2_ws/src/camera3d_docking
 python -m camera3d_docking.app --open                       # ứng dụng
 python -m pytest -n 6 test                                  # kiểm thử, khoảng 6 phút với 6 tiến trình
 python -m camera3d_docking.tools.benchmark                  # đo độ chính xác với camera
+python -m camera3d_docking.tools.benchmark --d435 typical   # nhiễu sát camera RealSense D435
 python -m camera3d_docking.tools.benchmark --lidar 3d-16    # với lidar
+python -m camera3d_docking.tools.benchmark --do-kiem do-goc-lech.zip   # hình thật đã ghi ở trang Đo kiểm
 ```
 
 Dùng bộ nhận dạng trong chương trình của bạn:
@@ -491,6 +527,8 @@ Camera chưa hỗ trợ: viết một lớp con của `DepthCamera` khoảng 20 
 
 | Tài liệu | Nội dung |
 |---|---|
+| [MEMORY.md](MEMORY.md) | Bàn giao cho AI agent hoặc người mới: bản đồ mã nguồn, quy ước, vì sao làm vậy, lỗi đã gặp |
+| [KE_HOACH.md](KE_HOACH.md) | Đang làm tới đâu, việc kế tiếp, kịch bản buổi thử camera thật |
 | [knowledge/](knowledge/README.md) | Mọi hình của dự án kèm ghi chú: thuật toán, giao diện, nhật ký các lần sửa |
 | [BAI_TOAN_POINT_CLOUD.md](knowledge/BAI_TOAN_POINT_CLOUD.md) | Tám bài toán từ ảnh độ sâu tới lệnh tốc độ, cách giải và chỗ dễ sai |
 | [XU_LY_LIDAR.md](knowledge/XU_LY_LIDAR.md) | Sáu bài toán khi dữ liệu đến từ lidar 3D hoặc 2D, độ chính xác từng loại lidar |

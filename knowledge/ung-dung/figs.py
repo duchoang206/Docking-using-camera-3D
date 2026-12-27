@@ -101,7 +101,7 @@ def mounting():
     arrow(ax, (0.0, -0.13), (x0, -0.13), ORANGE, "<|-|>", 1.8)
     for x in (0.0, x0):
         ax.plot([x, x], [-0.17, -0.02], color=LINE, lw=1.2)
-    ax.text(x0 / 2, -0.16, "cách vật 0,5 đến 3 m", ha="center", va="top", size=10.5)
+    ax.text(x0 / 2, -0.16, "cách vật 0,5 đến 2,5 m, đo chuẩn nhất ở 1 đến 1,3 m", ha="center", va="top", size=10.5)
     ax.text(1.42, 0.035, "phải thấy sàn trước vật", ha="center", size=10, color=SOFT)
     save(fig, "dat-camera.png")
 
